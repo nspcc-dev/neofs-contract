@@ -4,8 +4,6 @@ Changelog for NeoFS Contract
 ## [Unreleased]
 
 ### Added
-- Access Box FS-chain contract, registered in NNS as `accessbox.neofs` (#645)
-- `AccessBoxFee` Netmap configuration setting for charging access-box creation (#645)
 
 ### Changed
 
@@ -14,6 +12,15 @@ Changelog for NeoFS Contract
 ### Removed
 
 ### Fixed
+
+## [0.29.0] - 2026-12-03
+
+### Added
+- Access Box FS-chain contract, registered in NNS as `accessbox.neofs` (#645)
+- `AccessBoxFee` Netmap configuration setting for charging access-box creation (#645)
+
+### Changed
+- container contract supports passing original API requests now (#642, #644)
 
 ## [0.28.0] - 2026-10-26
 
@@ -712,7 +719,8 @@ Preview4-testnet version of NeoFS contracts.
 
 Preview4 compatible contracts.
 
-[Unreleased]: https://github.com/nspcc-dev/neofs-contract/compare/v0.28.0...master
+[Unreleased]: https://github.com/nspcc-dev/neofs-contract/compare/v0.29.0...master
+[0.29.0]: https://github.com/nspcc-dev/neofs-contract/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/nspcc-dev/neofs-contract/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/nspcc-dev/neofs-contract/compare/v0.26.1...v0.27.0
 [0.26.1]: https://github.com/nspcc-dev/neofs-contract/compare/v0.26.0...v0.26.1
