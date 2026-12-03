@@ -10,6 +10,7 @@ const (
 	EigenTrustIterationsConfig = "EigenTrustIterations"
 	EigenTrustAlphaConfig      = "EigenTrustAlpha"
 	WithdrawFeeConfig          = "WithdrawFee"
+	TombstoneLifetimeConfig    = "TombstoneLifetime"
 )
 
 // RawNetworkParameter is a NeoFS network parameter which is transmitted but
@@ -34,5 +35,6 @@ type NetworkConfiguration struct {
 	EigenTrustIterations uint64
 	EigenTrustAlpha      float64
 	WithdrawalFee        uint64
+	TombStoneLifeTime    uint64
 	Raw                  []RawNetworkParameter
 }
