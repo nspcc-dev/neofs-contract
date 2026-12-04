@@ -124,6 +124,11 @@ func _deploy(data any, isUpdate bool) {
 			migrateToVersionedNetmap()
 		}
 
+		if version < 30_000 {
+			const weekInSeconds = 604800
+			storage.LocalPut(append(configPrefix, []byte("TombstoneLifetime")...), convert.ToBytes(weekInSeconds))
+		}
+
 		return
 	}
 

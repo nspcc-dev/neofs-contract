@@ -451,6 +451,7 @@ func Deploy(ctx context.Context, prm Prm) error {
 		[]byte(EigenTrustIterationsConfig), encodeUintConfig(prm.NetmapContract.Config.EigenTrustIterations),
 		[]byte(EigenTrustAlphaConfig), encodeFloatConfig(prm.NetmapContract.Config.EigenTrustAlpha),
 		[]byte(WithdrawFeeConfig), encodeUintConfig(prm.NetmapContract.Config.WithdrawalFee),
+		[]byte(TombstoneLifetimeConfig), encodeUintConfig(prm.NetmapContract.Config.TombStoneLifeTime),
 	}
 
 	for i := range prm.NetmapContract.Config.Raw {
