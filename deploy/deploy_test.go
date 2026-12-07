@@ -240,6 +240,11 @@ func TestContractAutodeploy(t *testing.T) {
 	accessBoxState, err := rpcClient.GetContractStateByHash(accessBoxHash)
 	require.NoError(t, err)
 	require.Equal(t, deployPrm.AccessBoxContract.Common.Manifest.Name, accessBoxState.Manifest.Name)
+	secretSharingHash, err := nnsReader.ResolveFSContract(contractnns.NameSecretSharing)
+	require.NoError(t, err)
+	secretSharingState, err := rpcClient.GetContractStateByHash(secretSharingHash)
+	require.NoError(t, err)
+	require.Equal(t, deployPrm.SecretSharingContract.Manifest.Name, secretSharingState.Manifest.Name)
 }
 
 // Copy-pasted from IR.
@@ -250,14 +255,15 @@ func readEmbeddedContracts(deployPrm *Prm) error {
 	}
 
 	mRequired := map[string]*CommonDeployPrm{
-		"NameService":        &deployPrm.NNS.Common,
-		"NeoFS Access Box":   &deployPrm.AccessBoxContract.Common,
-		"NeoFS Alphabet":     &deployPrm.AlphabetContract.Common,
-		"NeoFS Balance":      &deployPrm.BalanceContract.Common,
-		"NeoFS Container":    &deployPrm.ContainerContract.Common,
-		"NeoFS Netmap":       &deployPrm.NetmapContract.Common,
-		"NeoFS Notary Proxy": &deployPrm.ProxyContract.Common,
-		"NeoFS Reputation":   &deployPrm.ReputationContract.Common,
+		"NameService":          &deployPrm.NNS.Common,
+		"NeoFS Access Box":     &deployPrm.AccessBoxContract.Common,
+		"NeoFS Secret Sharing": &deployPrm.SecretSharingContract,
+		"NeoFS Alphabet":       &deployPrm.AlphabetContract.Common,
+		"NeoFS Balance":        &deployPrm.BalanceContract.Common,
+		"NeoFS Container":      &deployPrm.ContainerContract.Common,
+		"NeoFS Netmap":         &deployPrm.NetmapContract.Common,
+		"NeoFS Notary Proxy":   &deployPrm.ProxyContract.Common,
+		"NeoFS Reputation":     &deployPrm.ReputationContract.Common,
 	}
 
 	for i := range cs {

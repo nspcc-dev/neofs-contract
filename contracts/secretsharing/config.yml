@@ -1,0 +1,10 @@
+name: "NeoFS Secret Sharing"
+supportedstandards: ["NEP-22"]
+safemethods: ["getCommitteeMember", "getThreshold", "getShareRequest", "getShares", "hasShare", "version"]
+events:
+  - name: ShareRequested
+    parameters:
+      - name: requestID
+        type: Hash256
+permissions:
+  - methods: ["ownerOf", "properties", "hasNeoRecord", "update"]
