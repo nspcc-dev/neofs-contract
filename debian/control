@@ -30,3 +30,4 @@ Description: This package contains all NeoFS-related contracts.
  - nns
  - proxy
  - reputation
+ - secretsharing

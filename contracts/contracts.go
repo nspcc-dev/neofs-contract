@@ -19,14 +19,15 @@ const (
 	neofsDir      = "neofs"      // not deployed to FS chain.
 	processingDir = "processing" // not deployed to FS chain.
 
-	nnsDir        = "nns"
-	alphabetDir   = "alphabet"
-	accessBoxDir  = "accessbox"
-	balanceDir    = "balance"
-	containerDir  = "container"
-	netmapDir     = "netmap"
-	proxyDir      = "proxy"
-	reputationDir = "reputation"
+	nnsDir           = "nns"
+	alphabetDir      = "alphabet"
+	accessBoxDir     = "accessbox"
+	balanceDir       = "balance"
+	containerDir     = "container"
+	netmapDir        = "netmap"
+	proxyDir         = "proxy"
+	reputationDir    = "reputation"
+	secretSharingDir = "secretsharing"
 
 	nefName      = "contract.nef"
 	manifestName = "manifest.json"
@@ -54,6 +55,7 @@ var (
 		containerDir,
 		alphabetDir,
 		accessBoxDir,
+		secretSharingDir,
 	}
 	mainContracts = []string{
 		neofsDir,

@@ -31,13 +31,14 @@ const (
 	domainDesignateNotaryTx     = domainDesignateNotaryPrefix + "tx." + domainBootstrap
 	domainContractAddresses     = "neofs"
 
-	domainAccessBox   = "accessbox"
-	domainAlphabetFmt = "alphabet%d"
-	domainBalance     = "balance"
-	domainContainer   = "container"
-	domainNetmap      = "netmap"
-	domainProxy       = "proxy"
-	domainReputation  = "reputation"
+	domainAccessBox     = "accessbox"
+	domainSecretSharing = "secretsharing"
+	domainAlphabetFmt   = "alphabet%d"
+	domainBalance       = "balance"
+	domainContainer     = "container"
+	domainNetmap        = "netmap"
+	domainProxy         = "proxy"
+	domainReputation    = "reputation"
 )
 
 func calculateAlphabetContractAddressDomain(index int) string {
