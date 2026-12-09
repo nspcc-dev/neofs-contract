@@ -362,6 +362,12 @@ func Register(name string, owner interop.Hash160, email string, refresh, retry, 
 		}
 		oldOwner = ns.Owner
 		updateBalance([]byte(name), oldOwner, -1)
+
+		// Remove records from the previous registration before writing the new SOA.
+		records := storage.LocalFind(append([]byte{prefixRecord}, tokenKey...), storage.KeysOnly)
+		for iterator.Next(records) {
+			storage.LocalDelete(iterator.Value(records).([]byte))
+		}
 	} else {
 		updateTotalSupply(+1)
 	}

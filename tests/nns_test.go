@@ -341,6 +341,38 @@ func TestExpiration(t *testing.T) {
 		"myemail@nspcc.ru", refresh, retry, expire, ttl)
 }
 
+func TestNNSReregisterRecords(t *testing.T) {
+	c := newNNSInvoker(t, true)
+	const name, subname = "group.com", "info.group.com"
+	const email, refresh, retry, expire, ttl = "ops@example.org", 101, 102, 103, 104
+	member := c.NewAccount(t).ScriptHash()
+	const recordPrefix = 0x22
+	prefix := append([]byte{recordPrefix}, hash.RipeMD160([]byte(name)).BytesBE()...)
+
+	for range 3 {
+		owner := c.NewAccount(t)
+		inv := c.WithSigners(owner)
+		inv.Invoke(t, true, "register", name, owner.ScriptHash(), email, refresh, retry, expire, ttl)
+		expiration := c.TopBlock(t).Timestamp + expire*1000
+
+		count := 0
+		for range contractStorageItems(t, c.Executor, c.Hash, prefix) {
+			count++
+		}
+		require.Equal(t, 1, count, "only the new SOA record should be stored")
+		c.Invoke(t, false, "hasNeoRecord", name, member)
+		c.Invoke(t, []string{}, "getRecords", subname, int64(recordtype.TXT))
+		inv.Invoke(t, nil, "addNeoRecord", name, member)
+		inv.Invoke(t, nil, "addRecord", subname, int64(recordtype.TXT), "current owner")
+		c.Invoke(t, true, "hasNeoRecord", name, member)
+		c.Invoke(t, []string{"current owner"}, "getRecords", subname, int64(recordtype.TXT))
+
+		b := c.NewUnsignedBlock(t)
+		b.Timestamp = expiration
+		require.NoError(t, c.Chain.AddBlock(c.SignBlock(b)))
+	}
+}
+
 func TestNNSSetAdmin(t *testing.T) {
 	c := newNNSInvoker(t, true)
 

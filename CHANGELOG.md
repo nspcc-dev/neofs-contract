@@ -12,6 +12,7 @@ Changelog for NeoFS Contract
 ### Removed
 
 ### Fixed
+- Stale NNS records retained when an expired domain was re-registered (#654)
 
 ## [0.29.0] - 2026-12-03
 
