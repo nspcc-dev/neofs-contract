@@ -2,6 +2,7 @@ package netmap_test
 
 import (
 	"bytes"
+	"math/big"
 	"slices"
 	"testing"
 
@@ -129,6 +130,10 @@ func testMigrationFromDump(t *testing.T, d *dump.Reader) {
 				// removed starting from 0.27.0 contracts
 				bytes.Equal(sa[0].Value().([]byte), []byte("HomomorphicHashingDisabled")))
 	})
+	// v0.30 new TS lifetime
+	prevConfigs = append(prevConfigs, stackitem.NewStruct([]stackitem.Item{
+		stackitem.Make("TombstoneLifetime"),
+		stackitem.Make(stackitem.NewBigInteger(new(big.Int).SetUint64(604800)).Bytes())}))
 	// NeoGo 0.123.0 quirk.
 	for i := range newConfigs {
 		newConfigs[i] = stackitem.DeepCopy(newConfigs[i], true)
