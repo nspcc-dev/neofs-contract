@@ -127,13 +127,14 @@ type Prm struct {
 
 	NNS NNSPrm
 
-	AlphabetContract   AlphabetContractPrm
-	AccessBoxContract  AccessBoxContractPrm
-	BalanceContract    BalanceContractPrm
-	ContainerContract  ContainerContractPrm
-	NetmapContract     NetmapContractPrm
-	ProxyContract      ProxyContractPrm
-	ReputationContract ReputationContractPrm
+	AlphabetContract      AlphabetContractPrm
+	AccessBoxContract     AccessBoxContractPrm
+	BalanceContract       BalanceContractPrm
+	ContainerContract     ContainerContractPrm
+	NetmapContract        NetmapContractPrm
+	ProxyContract         ProxyContractPrm
+	ReputationContract    ReputationContractPrm
+	SecretSharingContract CommonDeployPrm
 }
 
 // Deploy initializes Neo network represented by given Prm.Blockchain as FS
@@ -152,6 +153,7 @@ type Prm struct {
 //  5. deployment/update of the NeoFS system contracts
 //  6. distribution of all available NEO between the Alphabet contracts
 //  7. Access Box contract deployment/update
+//  8. Secret Sharing contract deployment/update
 //
 // See project documentation for details.
 func Deploy(ctx context.Context, prm Prm) error {
@@ -604,6 +606,23 @@ func Deploy(ctx context.Context, prm Prm) error {
 	}
 
 	prm.Logger.Info("Access Box contract successfully synchronized", zap.Stringer("address", accessBoxContractAddress))
+
+	// 8. Secret Sharing
+	//
+	// The shared contract is deployed without issuer or group parameters.
+	// Issuers specify the NNS admission group when they publish each record.
+	syncPrm.localNEF = prm.SecretSharingContract.NEF
+	syncPrm.localManifest = prm.SecretSharingContract.Manifest
+	syncPrm.domainName = domainSecretSharing
+	syncPrm.buildExtraDeployArgs = noExtraDeployArgs
+
+	prm.Logger.Info("synchronizing Secret Sharing contract with the chain...")
+
+	secretSharingContractAddress, err := syncNeoFSContract(ctx, syncPrm)
+	if err != nil {
+		return fmt.Errorf("sync Secret Sharing contract with the chain: %w", err)
+	}
+	prm.Logger.Info("Secret Sharing contract successfully synchronized", zap.Stringer("address", secretSharingContractAddress))
 
 	return nil
 }

@@ -34,6 +34,7 @@ FS chain contracts:
 - nns
 - proxy
 - reputation
+- secretsharing
 
 # Getting started 
 
