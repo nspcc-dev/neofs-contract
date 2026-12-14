@@ -16,22 +16,31 @@ import (
 
 const (
 	secretSharingPath = "../contracts/secretsharing"
-	secretGroup       = "secretgroup.com"
+	secretGroup       = "secretgroup.neofs"
 	groupLifetime     = int64(3600) // seconds
-	secretCommittee   = "0123456789abcdef0123456789abcdef"
 )
+
+func deploySecretSharing(t *testing.T, size int) (nns, service *neotest.ContractInvoker, members []neotest.SingleSigner, expires int64) {
+	t.Helper()
+	e, members := NewExecutorWithAlphabet(t, size)
+	nns = e.CommitteeInvoker(deployDefaultNNS(t, e))
+	nns.Invoke(t, true, "register", secretGroup, nns.CommitteeHash, "ops@example.org", 101, 102, groupLifetime, 104)
+	expires = int64(nns.TopBlock(t).Timestamp) + groupLifetime*1000
+	ctr := neotest.CompileFile(t, nns.Validator.ScriptHash(), secretSharingPath, path.Join(secretSharingPath, "config.yml"))
+	nns.DeployContract(t, ctr, nil)
+	return nns, nns.NewInvoker(ctr.Hash), members, expires
+}
 
 func newSecretSharing(t *testing.T) (nns, service *neotest.ContractInvoker, issuer neotest.Signer, expires int64) {
 	t.Helper()
-	nns = newNNSInvoker(t, true)
-	nns.Invoke(t, true, "register", secretGroup, nns.CommitteeHash, "ops@example.org", 101, 102, groupLifetime, 104)
-	expires = int64(nns.TopBlock(t).Timestamp) + groupLifetime*1000
-	issuer = nns.NewAccount(t)
-	ctr := neotest.CompileFile(t, nns.Validator.ScriptHash(), secretSharingPath, path.Join(secretSharingPath, "config.yml"))
-	nns.DeployContract(t, ctr, nil)
-	members := []any{issuer.ScriptHash(), nns.Validator.ScriptHash()}
-	nns.CommitteeInvoker(ctr.Hash).Invoke(t, nil, "registerCommittee", []byte(secretCommittee), members)
-	return nns, nns.NewInvoker(ctr.Hash), issuer, expires
+	nns, service, members, expires := deploySecretSharing(t, 7)
+	id := startDKG(t, service, expires)
+	for _, phase := range dkgPhases {
+		for i, m := range members {
+			service.WithSigners(m).Invoke(t, nil, phase.method, id, i, phase.payload)
+		}
+	}
+	return nns, service, members[0], expires
 }
 
 func TestSecretSharingRecordPolicy(t *testing.T) {
@@ -39,7 +48,7 @@ func TestSecretSharingRecordPolicy(t *testing.T) {
 	writer := svc.WithSigners(issuer)
 	nonce := [16]byte{}
 	id := secretsharing.RecordID(issuer.ScriptHash(), nonce)
-	ciphertext, capsule, committee := []byte{1}, []byte{2}, []byte(secretCommittee)
+	ciphertext, capsule, committee := []byte{1}, []byte{2}, secretCommittee[:]
 	b := nns.NewAccount(t).(neotest.SingleSigner).Account().PrivateKey()
 	nns.Invoke(t, nil, "addNeoRecord", secretGroup, b.GetScriptHash())
 	read := func(t *testing.T) error {
@@ -53,7 +62,7 @@ func TestSecretSharingRecordPolicy(t *testing.T) {
 		outsider.InvokeFail(t, "issuer witness required", "createThreshold", otherNonce[:], issuer.ScriptHash(), secretGroup, expires, ciphertext, capsule, committee)
 		writer.InvokeFail(t, "invalid recovery metadata", "createThreshold", otherNonce[:], issuer.ScriptHash(), secretGroup, expires, ciphertext, []byte{}, committee)
 		writer.InvokeFail(t, "committee not registered", "createThreshold", otherNonce[:], issuer.ScriptHash(), secretGroup, expires, ciphertext, capsule, make([]byte, 32))
-		writer.InvokeFail(t, "token not found", "createThreshold", otherNonce[:], issuer.ScriptHash(), "missing.com", expires, ciphertext, capsule, committee)
+		writer.InvokeFail(t, "token not found", "createThreshold", otherNonce[:], issuer.ScriptHash(), "missing.neofs", expires, ciphertext, capsule, committee)
 		writer.Invoke(t, nil, "createThreshold", otherNonce[:], issuer.ScriptHash(), secretGroup, expires, ciphertext, capsule, committee)
 		writer.InvokeFail(t, "record already exists", "createThreshold", otherNonce[:], issuer.ScriptHash(), secretGroup, expires, ciphertext, capsule, committee)
 	})
@@ -104,11 +113,11 @@ func TestSecretSharingRecordPolicy(t *testing.T) {
 func TestSecretSharingIndependentIssuers(t *testing.T) {
 	nns, svc, first, expires := newSecretSharing(t)
 	second := nns.NewAccount(t)
-	const secondGroup = "secondgroup.com"
+	const secondGroup = "secondgroup.neofs"
 	nns.Invoke(t, true, "register", secondGroup, nns.CommitteeHash, "ops@example.org", 101, 102, groupLifetime, 104)
 	gate := nns.NewAccount(t).(neotest.SingleSigner).Account().PrivateKey()
 	nns.Invoke(t, nil, "addNeoRecord", secretGroup, gate.GetScriptHash())
-	nonce, ciphertext, capsule, committee := [16]byte{1}, []byte{1}, []byte{2}, []byte(secretCommittee)
+	nonce, ciphertext, capsule, committee := [16]byte{1}, []byte{1}, []byte{2}, secretCommittee[:]
 	svc.WithSigners(first).Invoke(t, nil, "createThreshold", nonce[:], first.ScriptHash(), secretGroup, expires, ciphertext, capsule, committee)
 	svc.WithSigners(second).Invoke(t, nil, "createThreshold", nonce[:], second.ScriptHash(), secondGroup, expires, ciphertext, capsule, committee)
 	firstID := secretsharing.RecordID(first.ScriptHash(), nonce)
@@ -129,27 +138,20 @@ func TestSecretSharingShareRequests(t *testing.T) {
 	address, pub := recipient.ScriptHash(), recipient.Account().PublicKey().Bytes()
 	client := svc.WithSigners(recipient)
 	responder := svc.WithSigners(issuer)
-	otherResponder := svc.WithSigners(nns.Validator)
+	secondMember := svc.Committee.(neotest.MultiSigner).Single(1)
+	otherResponder := svc.WithSigners(secondMember)
 	nonce := [16]byte{1}
 	id := secretsharing.RecordID(issuer.ScriptHash(), nonce)
-	responder.Invoke(t, nil, "createThreshold", nonce[:], issuer.ScriptHash(), secretGroup, expires, []byte{1}, []byte{2}, []byte(secretCommittee))
-
-	t.Run("committee roster is authorized and immutable", func(t *testing.T) {
-		committee := svc.CommitteeInvoker(svc.Hash)
-		members := []any{issuer.ScriptHash(), recipient.ScriptHash()}
-		client.InvokeFail(t, "only committee can register a roster", "registerCommittee", make([]byte, 32), members)
-		committee.InvokeFail(t, "duplicate committee member", "registerCommittee", make([]byte, 32), []any{members[0], members[0]})
-		committee.InvokeFail(t, "committee already registered", "registerCommittee", []byte(secretCommittee), members)
-	})
+	responder.Invoke(t, nil, "createThreshold", nonce[:], issuer.ScriptHash(), secretGroup, expires, []byte{1}, []byte{2}, secretCommittee[:])
 
 	t.Run("read committee members without a witness", func(t *testing.T) {
-		for index, member := range []neotest.Signer{issuer, nns.Validator} {
-			res, err := client.TestInvoke(t, "getCommitteeMember", []byte(secretCommittee), index)
+		for index, member := range []neotest.Signer{issuer, secondMember} {
+			res, err := client.TestInvoke(t, "getCommitteeMember", secretCommittee[:], index)
 			require.NoError(t, err)
 			require.Equal(t, member.ScriptHash().BytesBE(), itemBytes(t, res.Pop().Item()))
 		}
-		for _, index := range []int{-1, 2} {
-			_, err := client.TestInvoke(t, "getCommitteeMember", []byte(secretCommittee), index)
+		for _, index := range []int{-1, 7} {
+			_, err := client.TestInvoke(t, "getCommitteeMember", secretCommittee[:], index)
 			require.ErrorContains(t, err, "invalid committee member index")
 		}
 		_, err := client.TestInvoke(t, "getCommitteeMember", make([]byte, 32), 0)

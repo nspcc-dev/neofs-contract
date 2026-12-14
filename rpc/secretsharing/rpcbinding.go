@@ -22,6 +22,21 @@ import (
 // NEP22Contract is an alias for nep22.Contract.
 type NEP22Contract = nep22.Contract
 
+// SecretsharingActiveCommittee is a contract-specific secretsharing.ActiveCommittee type used by its methods.
+type SecretsharingActiveCommittee struct {
+	Descriptor []byte
+	Commitment []byte
+}
+
+// SecretsharingDKGState is a contract-specific secretsharing.DKGState type used by its methods.
+type SecretsharingDKGState struct {
+	ID        util.Uint256
+	Phase     *big.Int
+	Deadline  *big.Int
+	Members   []util.Uint160
+	Submitted *big.Int
+}
+
 // SecretsharingShareRequest is a contract-specific secretsharing.ShareRequest type used by its methods.
 type SecretsharingShareRequest struct {
 	RecordID  []byte
@@ -49,6 +64,12 @@ type Secretsharingrecord struct {
 	Issuer     util.Uint160
 	Group      string
 	GroupOwner util.Uint160
+}
+
+// DKGPhaseChangedEvent represents "DKGPhaseChanged" event emitted by the contract.
+type DKGPhaseChangedEvent struct {
+	Id    util.Uint256
+	Phase *big.Int
 }
 
 // ShareRequestedEvent represents "ShareRequested" event emitted by the contract.
@@ -99,9 +120,24 @@ func New(actor Actor, hash util.Uint160) *Contract {
 	return &Contract{ContractReader{actor, hash}, NEP22Contract(*nep22.NewContract(actor, hash)), actor, hash}
 }
 
+// GetActiveCommittee invokes `getActiveCommittee` method of contract.
+func (c *ContractReader) GetActiveCommittee() (*SecretsharingActiveCommittee, error) {
+	return itemToSecretsharingActiveCommittee(unwrap.Item(c.invoker.Call(c.hash, "getActiveCommittee")))
+}
+
 // GetCommitteeMember invokes `getCommitteeMember` method of contract.
 func (c *ContractReader) GetCommitteeMember(commitment []byte, index *big.Int) (util.Uint160, error) {
 	return unwrap.Uint160(c.invoker.Call(c.hash, "getCommitteeMember", commitment, index))
+}
+
+// GetDKG invokes `getDKG` method of contract.
+func (c *ContractReader) GetDKG() (*SecretsharingDKGState, error) {
+	return itemToSecretsharingDKGState(unwrap.Item(c.invoker.Call(c.hash, "getDKG")))
+}
+
+// GetDKGPacket invokes `getDKGPacket` method of contract.
+func (c *ContractReader) GetDKGPacket(id util.Uint256, phase *big.Int, index *big.Int) ([]byte, error) {
+	return unwrap.Bytes(c.invoker.Call(c.hash, "getDKGPacket", id, phase, index))
 }
 
 // GetShareRequest invokes `getShareRequest` method of contract.
@@ -127,6 +163,28 @@ func (c *ContractReader) HasShare(id util.Uint256, index *big.Int) (bool, error)
 // Version invokes `version` method of contract.
 func (c *ContractReader) Version() (*big.Int, error) {
 	return unwrap.BigInt(c.invoker.Call(c.hash, "version"))
+}
+
+// ConfirmDKG creates a transaction invoking `confirmDKG` method of the contract.
+// This transaction is signed and immediately sent to the network.
+// The values returned are its hash, ValidUntilBlock value and error if any.
+func (c *Contract) ConfirmDKG(id util.Uint256, index *big.Int, descriptor []byte) (util.Uint256, uint32, error) {
+	return c.actor.SendCall(c.hash, "confirmDKG", id, index, descriptor)
+}
+
+// ConfirmDKGTransaction creates a transaction invoking `confirmDKG` method of the contract.
+// This transaction is signed, but not sent to the network, instead it's
+// returned to the caller.
+func (c *Contract) ConfirmDKGTransaction(id util.Uint256, index *big.Int, descriptor []byte) (*transaction.Transaction, error) {
+	return c.actor.MakeCall(c.hash, "confirmDKG", id, index, descriptor)
+}
+
+// ConfirmDKGUnsigned creates a transaction invoking `confirmDKG` method of the contract.
+// This transaction is not signed, it's simply returned to the caller.
+// Any fields of it that do not affect fees can be changed (ValidUntilBlock,
+// Nonce), fee values (NetworkFee, SystemFee) can be increased as well.
+func (c *Contract) ConfirmDKGUnsigned(id util.Uint256, index *big.Int, descriptor []byte) (*transaction.Transaction, error) {
+	return c.actor.MakeUnsignedCall(c.hash, "confirmDKG", nil, id, index, descriptor)
 }
 
 // CreateThreshold creates a transaction invoking `createThreshold` method of the contract.
@@ -195,28 +253,6 @@ func (c *Contract) PruneShareRequestUnsigned(id util.Uint256) (*transaction.Tran
 	return c.actor.MakeUnsignedCall(c.hash, "pruneShareRequest", nil, id)
 }
 
-// RegisterCommittee creates a transaction invoking `registerCommittee` method of the contract.
-// This transaction is signed and immediately sent to the network.
-// The values returned are its hash, ValidUntilBlock value and error if any.
-func (c *Contract) RegisterCommittee(commitment []byte, members []util.Uint160) (util.Uint256, uint32, error) {
-	return c.actor.SendCall(c.hash, "registerCommittee", commitment, members)
-}
-
-// RegisterCommitteeTransaction creates a transaction invoking `registerCommittee` method of the contract.
-// This transaction is signed, but not sent to the network, instead it's
-// returned to the caller.
-func (c *Contract) RegisterCommitteeTransaction(commitment []byte, members []util.Uint160) (*transaction.Transaction, error) {
-	return c.actor.MakeCall(c.hash, "registerCommittee", commitment, members)
-}
-
-// RegisterCommitteeUnsigned creates a transaction invoking `registerCommittee` method of the contract.
-// This transaction is not signed, it's simply returned to the caller.
-// Any fields of it that do not affect fees can be changed (ValidUntilBlock,
-// Nonce), fee values (NetworkFee, SystemFee) can be increased as well.
-func (c *Contract) RegisterCommitteeUnsigned(commitment []byte, members []util.Uint160) (*transaction.Transaction, error) {
-	return c.actor.MakeUnsignedCall(c.hash, "registerCommittee", nil, commitment, members)
-}
-
 // RequestShare creates a transaction invoking `requestShare` method of the contract.
 // This transaction is signed and immediately sent to the network.
 // The values returned are its hash, ValidUntilBlock value and error if any.
@@ -239,6 +275,94 @@ func (c *Contract) RequestShareUnsigned(id []byte, recipient util.Uint160, pub *
 	return c.actor.MakeUnsignedCall(c.hash, "requestShare", nil, id, recipient, pub)
 }
 
+// StartDKG creates a transaction invoking `startDKG` method of the contract.
+// This transaction is signed and immediately sent to the network.
+// The values returned are its hash, ValidUntilBlock value and error if any.
+func (c *Contract) StartDKG(deadline *big.Int) (util.Uint256, uint32, error) {
+	return c.actor.SendCall(c.hash, "startDKG", deadline)
+}
+
+// StartDKGTransaction creates a transaction invoking `startDKG` method of the contract.
+// This transaction is signed, but not sent to the network, instead it's
+// returned to the caller.
+func (c *Contract) StartDKGTransaction(deadline *big.Int) (*transaction.Transaction, error) {
+	return c.actor.MakeCall(c.hash, "startDKG", deadline)
+}
+
+// StartDKGUnsigned creates a transaction invoking `startDKG` method of the contract.
+// This transaction is not signed, it's simply returned to the caller.
+// Any fields of it that do not affect fees can be changed (ValidUntilBlock,
+// Nonce), fee values (NetworkFee, SystemFee) can be increased as well.
+func (c *Contract) StartDKGUnsigned(deadline *big.Int) (*transaction.Transaction, error) {
+	return c.actor.MakeUnsignedCall(c.hash, "startDKG", nil, deadline)
+}
+
+// SubmitDKGDeals creates a transaction invoking `submitDKGDeals` method of the contract.
+// This transaction is signed and immediately sent to the network.
+// The values returned are its hash, ValidUntilBlock value and error if any.
+func (c *Contract) SubmitDKGDeals(id util.Uint256, index *big.Int, payload []byte) (util.Uint256, uint32, error) {
+	return c.actor.SendCall(c.hash, "submitDKGDeals", id, index, payload)
+}
+
+// SubmitDKGDealsTransaction creates a transaction invoking `submitDKGDeals` method of the contract.
+// This transaction is signed, but not sent to the network, instead it's
+// returned to the caller.
+func (c *Contract) SubmitDKGDealsTransaction(id util.Uint256, index *big.Int, payload []byte) (*transaction.Transaction, error) {
+	return c.actor.MakeCall(c.hash, "submitDKGDeals", id, index, payload)
+}
+
+// SubmitDKGDealsUnsigned creates a transaction invoking `submitDKGDeals` method of the contract.
+// This transaction is not signed, it's simply returned to the caller.
+// Any fields of it that do not affect fees can be changed (ValidUntilBlock,
+// Nonce), fee values (NetworkFee, SystemFee) can be increased as well.
+func (c *Contract) SubmitDKGDealsUnsigned(id util.Uint256, index *big.Int, payload []byte) (*transaction.Transaction, error) {
+	return c.actor.MakeUnsignedCall(c.hash, "submitDKGDeals", nil, id, index, payload)
+}
+
+// SubmitDKGKey creates a transaction invoking `submitDKGKey` method of the contract.
+// This transaction is signed and immediately sent to the network.
+// The values returned are its hash, ValidUntilBlock value and error if any.
+func (c *Contract) SubmitDKGKey(id util.Uint256, index *big.Int, key []byte) (util.Uint256, uint32, error) {
+	return c.actor.SendCall(c.hash, "submitDKGKey", id, index, key)
+}
+
+// SubmitDKGKeyTransaction creates a transaction invoking `submitDKGKey` method of the contract.
+// This transaction is signed, but not sent to the network, instead it's
+// returned to the caller.
+func (c *Contract) SubmitDKGKeyTransaction(id util.Uint256, index *big.Int, key []byte) (*transaction.Transaction, error) {
+	return c.actor.MakeCall(c.hash, "submitDKGKey", id, index, key)
+}
+
+// SubmitDKGKeyUnsigned creates a transaction invoking `submitDKGKey` method of the contract.
+// This transaction is not signed, it's simply returned to the caller.
+// Any fields of it that do not affect fees can be changed (ValidUntilBlock,
+// Nonce), fee values (NetworkFee, SystemFee) can be increased as well.
+func (c *Contract) SubmitDKGKeyUnsigned(id util.Uint256, index *big.Int, key []byte) (*transaction.Transaction, error) {
+	return c.actor.MakeUnsignedCall(c.hash, "submitDKGKey", nil, id, index, key)
+}
+
+// SubmitDKGResponse creates a transaction invoking `submitDKGResponse` method of the contract.
+// This transaction is signed and immediately sent to the network.
+// The values returned are its hash, ValidUntilBlock value and error if any.
+func (c *Contract) SubmitDKGResponse(id util.Uint256, index *big.Int, signature []byte) (util.Uint256, uint32, error) {
+	return c.actor.SendCall(c.hash, "submitDKGResponse", id, index, signature)
+}
+
+// SubmitDKGResponseTransaction creates a transaction invoking `submitDKGResponse` method of the contract.
+// This transaction is signed, but not sent to the network, instead it's
+// returned to the caller.
+func (c *Contract) SubmitDKGResponseTransaction(id util.Uint256, index *big.Int, signature []byte) (*transaction.Transaction, error) {
+	return c.actor.MakeCall(c.hash, "submitDKGResponse", id, index, signature)
+}
+
+// SubmitDKGResponseUnsigned creates a transaction invoking `submitDKGResponse` method of the contract.
+// This transaction is not signed, it's simply returned to the caller.
+// Any fields of it that do not affect fees can be changed (ValidUntilBlock,
+// Nonce), fee values (NetworkFee, SystemFee) can be increased as well.
+func (c *Contract) SubmitDKGResponseUnsigned(id util.Uint256, index *big.Int, signature []byte) (*transaction.Transaction, error) {
+	return c.actor.MakeUnsignedCall(c.hash, "submitDKGResponse", nil, id, index, signature)
+}
+
 // SubmitShare creates a transaction invoking `submitShare` method of the contract.
 // This transaction is signed and immediately sent to the network.
 // The values returned are its hash, ValidUntilBlock value and error if any.
@@ -259,6 +383,335 @@ func (c *Contract) SubmitShareTransaction(id util.Uint256, index *big.Int, encry
 // Nonce), fee values (NetworkFee, SystemFee) can be increased as well.
 func (c *Contract) SubmitShareUnsigned(id util.Uint256, index *big.Int, encrypted []byte) (*transaction.Transaction, error) {
 	return c.actor.MakeUnsignedCall(c.hash, "submitShare", nil, id, index, encrypted)
+}
+
+// itemToSecretsharingActiveCommittee converts stack item into *SecretsharingActiveCommittee.
+// NULL item is returned as nil pointer without error.
+func itemToSecretsharingActiveCommittee(item stackitem.Item, err error) (*SecretsharingActiveCommittee, error) {
+	if err != nil {
+		return nil, err
+	}
+	_, null := item.(stackitem.Null)
+	if null {
+		return nil, nil
+	}
+	var res = new(SecretsharingActiveCommittee)
+	err = res.FromStackItem(item)
+	return res, err
+}
+
+// Ensure *SecretsharingActiveCommittee is a proper [stackitem.Convertible].
+var _ = stackitem.Convertible(&SecretsharingActiveCommittee{})
+
+// Ensure *SecretsharingActiveCommittee is a proper [smartcontract.Convertible].
+var _ = smartcontract.Convertible(&SecretsharingActiveCommittee{})
+
+// FromStackItem retrieves fields of SecretsharingActiveCommittee from the given
+// [stackitem.Item] or returns an error if it's not possible to do to so.
+// It implements [stackitem.Convertible] interface.
+func (res *SecretsharingActiveCommittee) FromStackItem(item stackitem.Item) error {
+	arr, ok := item.Value().([]stackitem.Item)
+	if !ok {
+		return errors.New("not an array")
+	}
+	if len(arr) != 2 {
+		return errors.New("wrong number of structure elements")
+	}
+
+	var (
+		index = -1
+		err   error
+	)
+	index++
+	res.Descriptor, err = arr[index].TryBytes()
+	if err != nil {
+		return fmt.Errorf("field Descriptor: %w", err)
+	}
+
+	index++
+	res.Commitment, err = arr[index].TryBytes()
+	if err != nil {
+		return fmt.Errorf("field Commitment: %w", err)
+	}
+
+	return nil
+}
+
+// ToStackItem creates [stackitem.Item] representing SecretsharingActiveCommittee.
+// It implements [stackitem.Convertible] interface.
+func (res *SecretsharingActiveCommittee) ToStackItem() (stackitem.Item, error) {
+	if res == nil {
+		return stackitem.Null{}, nil
+	}
+
+	var (
+		err   error
+		itm   stackitem.Item
+		items = make([]stackitem.Item, 0, 2)
+	)
+	itm, err = stackitem.NewByteArray(res.Descriptor), error(nil)
+	if err != nil {
+		return nil, fmt.Errorf("field Descriptor: %w", err)
+	}
+	items = append(items, itm)
+
+	itm, err = stackitem.NewByteArray(res.Commitment), error(nil)
+	if err != nil {
+		return nil, fmt.Errorf("field Commitment: %w", err)
+	}
+	items = append(items, itm)
+
+	return stackitem.NewStruct(items), nil
+}
+
+// ToSCParameter creates [smartcontract.Parameter] representing SecretsharingActiveCommittee.
+// It implements [smartcontract.Convertible] interface so that SecretsharingActiveCommittee
+// could be used with invokers.
+func (res *SecretsharingActiveCommittee) ToSCParameter() (smartcontract.Parameter, error) {
+	if res == nil {
+		return smartcontract.Parameter{Type: smartcontract.AnyType}, nil
+	}
+
+	var (
+		err  error
+		prm  smartcontract.Parameter
+		prms = make([]smartcontract.Parameter, 0, 2)
+	)
+	prm, err = smartcontract.NewParameterFromValue(res.Descriptor)
+	if err != nil {
+		return smartcontract.Parameter{}, fmt.Errorf("field Descriptor: %w", err)
+	}
+	prms = append(prms, prm)
+
+	prm, err = smartcontract.NewParameterFromValue(res.Commitment)
+	if err != nil {
+		return smartcontract.Parameter{}, fmt.Errorf("field Commitment: %w", err)
+	}
+	prms = append(prms, prm)
+
+	return smartcontract.Parameter{Type: smartcontract.ArrayType, Value: prms}, nil
+}
+
+// itemToSecretsharingDKGState converts stack item into *SecretsharingDKGState.
+// NULL item is returned as nil pointer without error.
+func itemToSecretsharingDKGState(item stackitem.Item, err error) (*SecretsharingDKGState, error) {
+	if err != nil {
+		return nil, err
+	}
+	_, null := item.(stackitem.Null)
+	if null {
+		return nil, nil
+	}
+	var res = new(SecretsharingDKGState)
+	err = res.FromStackItem(item)
+	return res, err
+}
+
+// Ensure *SecretsharingDKGState is a proper [stackitem.Convertible].
+var _ = stackitem.Convertible(&SecretsharingDKGState{})
+
+// Ensure *SecretsharingDKGState is a proper [smartcontract.Convertible].
+var _ = smartcontract.Convertible(&SecretsharingDKGState{})
+
+// FromStackItem retrieves fields of SecretsharingDKGState from the given
+// [stackitem.Item] or returns an error if it's not possible to do to so.
+// It implements [stackitem.Convertible] interface.
+func (res *SecretsharingDKGState) FromStackItem(item stackitem.Item) error {
+	arr, ok := item.Value().([]stackitem.Item)
+	if !ok {
+		return errors.New("not an array")
+	}
+	if len(arr) != 5 {
+		return errors.New("wrong number of structure elements")
+	}
+
+	var (
+		index = -1
+		err   error
+	)
+	index++
+	res.ID, err = func(item stackitem.Item) (util.Uint256, error) {
+		b, err := item.TryBytes()
+		if err != nil {
+			return util.Uint256{}, err
+		}
+		u, err := util.Uint256DecodeBytesBE(b)
+		if err != nil {
+			return util.Uint256{}, err
+		}
+		return u, nil
+	}(arr[index])
+	if err != nil {
+		return fmt.Errorf("field ID: %w", err)
+	}
+
+	index++
+	res.Phase, err = arr[index].TryInteger()
+	if err != nil {
+		return fmt.Errorf("field Phase: %w", err)
+	}
+
+	index++
+	res.Deadline, err = arr[index].TryInteger()
+	if err != nil {
+		return fmt.Errorf("field Deadline: %w", err)
+	}
+
+	index++
+	res.Members, err = func(item stackitem.Item) ([]util.Uint160, error) {
+		arr, ok := item.Value().([]stackitem.Item)
+		if !ok {
+			return nil, errors.New("not an array")
+		}
+		res := make([]util.Uint160, len(arr))
+		for i := range res {
+			res[i], err = func(item stackitem.Item) (util.Uint160, error) {
+				b, err := item.TryBytes()
+				if err != nil {
+					return util.Uint160{}, err
+				}
+				u, err := util.Uint160DecodeBytesBE(b)
+				if err != nil {
+					return util.Uint160{}, err
+				}
+				return u, nil
+			}(arr[i])
+			if err != nil {
+				return nil, fmt.Errorf("item %d: %w", i, err)
+			}
+		}
+		return res, nil
+	}(arr[index])
+	if err != nil {
+		return fmt.Errorf("field Members: %w", err)
+	}
+
+	index++
+	res.Submitted, err = arr[index].TryInteger()
+	if err != nil {
+		return fmt.Errorf("field Submitted: %w", err)
+	}
+
+	return nil
+}
+
+// ToStackItem creates [stackitem.Item] representing SecretsharingDKGState.
+// It implements [stackitem.Convertible] interface.
+func (res *SecretsharingDKGState) ToStackItem() (stackitem.Item, error) {
+	if res == nil {
+		return stackitem.Null{}, nil
+	}
+
+	var (
+		err   error
+		itm   stackitem.Item
+		items = make([]stackitem.Item, 0, 5)
+	)
+	itm, err = stackitem.NewByteArray(res.ID.BytesBE()), error(nil)
+	if err != nil {
+		return nil, fmt.Errorf("field ID: %w", err)
+	}
+	items = append(items, itm)
+
+	itm, err = (*stackitem.BigInteger)(res.Phase), error(nil)
+	if err != nil {
+		return nil, fmt.Errorf("field Phase: %w", err)
+	}
+	items = append(items, itm)
+
+	itm, err = (*stackitem.BigInteger)(res.Deadline), error(nil)
+	if err != nil {
+		return nil, fmt.Errorf("field Deadline: %w", err)
+	}
+	items = append(items, itm)
+
+	itm, err = func(in []util.Uint160) (stackitem.Item, error) {
+		if in == nil {
+			return stackitem.Null{}, nil
+		}
+
+		var items = make([]stackitem.Item, 0, len(in))
+		for i, v := range in {
+			itm, err := stackitem.NewByteArray(v.BytesBE()), error(nil)
+			if err != nil {
+				return nil, fmt.Errorf("item %d: %w", i, err)
+			}
+			items = append(items, itm)
+		}
+		return stackitem.NewArray(items), nil
+	}(res.Members)
+	if err != nil {
+		return nil, fmt.Errorf("field Members: %w", err)
+	}
+	items = append(items, itm)
+
+	itm, err = (*stackitem.BigInteger)(res.Submitted), error(nil)
+	if err != nil {
+		return nil, fmt.Errorf("field Submitted: %w", err)
+	}
+	items = append(items, itm)
+
+	return stackitem.NewStruct(items), nil
+}
+
+// ToSCParameter creates [smartcontract.Parameter] representing SecretsharingDKGState.
+// It implements [smartcontract.Convertible] interface so that SecretsharingDKGState
+// could be used with invokers.
+func (res *SecretsharingDKGState) ToSCParameter() (smartcontract.Parameter, error) {
+	if res == nil {
+		return smartcontract.Parameter{Type: smartcontract.AnyType}, nil
+	}
+
+	var (
+		err  error
+		prm  smartcontract.Parameter
+		prms = make([]smartcontract.Parameter, 0, 5)
+	)
+	prm, err = smartcontract.NewParameterFromValue(res.ID)
+	if err != nil {
+		return smartcontract.Parameter{}, fmt.Errorf("field ID: %w", err)
+	}
+	prms = append(prms, prm)
+
+	prm, err = smartcontract.NewParameterFromValue(res.Phase)
+	if err != nil {
+		return smartcontract.Parameter{}, fmt.Errorf("field Phase: %w", err)
+	}
+	prms = append(prms, prm)
+
+	prm, err = smartcontract.NewParameterFromValue(res.Deadline)
+	if err != nil {
+		return smartcontract.Parameter{}, fmt.Errorf("field Deadline: %w", err)
+	}
+	prms = append(prms, prm)
+
+	prm, err = func(in []util.Uint160) (smartcontract.Parameter, error) {
+		if in == nil {
+			return smartcontract.Parameter{Type: smartcontract.AnyType}, nil
+		}
+
+		var prms = make([]smartcontract.Parameter, 0, len(in))
+		for i, v := range in {
+			prm, err := smartcontract.NewParameterFromValue(v)
+			if err != nil {
+				return smartcontract.Parameter{}, fmt.Errorf("item %d: %w", i, err)
+			}
+			prms = append(prms, prm)
+		}
+		return smartcontract.Parameter{Type: smartcontract.ArrayType, Value: prms}, nil
+	}(res.Members)
+	if err != nil {
+		return smartcontract.Parameter{}, fmt.Errorf("field Members: %w", err)
+	}
+	prms = append(prms, prm)
+
+	prm, err = smartcontract.NewParameterFromValue(res.Submitted)
+	if err != nil {
+		return smartcontract.Parameter{}, fmt.Errorf("field Submitted: %w", err)
+	}
+	prms = append(prms, prm)
+
+	return smartcontract.Parameter{Type: smartcontract.ArrayType, Value: prms}, nil
 }
 
 // itemToSecretsharingShareRequest converts stack item into *SecretsharingShareRequest.
@@ -846,6 +1299,74 @@ func (res *Secretsharingrecord) ToSCParameter() (smartcontract.Parameter, error)
 	prms = append(prms, prm)
 
 	return smartcontract.Parameter{Type: smartcontract.ArrayType, Value: prms}, nil
+}
+
+// DKGPhaseChangedEventsFromApplicationLog retrieves a set of all emitted events
+// with "DKGPhaseChanged" name from the provided [result.ApplicationLog].
+func DKGPhaseChangedEventsFromApplicationLog(log *result.ApplicationLog) ([]*DKGPhaseChangedEvent, error) {
+	if log == nil {
+		return nil, errors.New("nil application log")
+	}
+
+	var res []*DKGPhaseChangedEvent
+	for i, ex := range log.Executions {
+		for j, e := range ex.Events {
+			if e.Name != "DKGPhaseChanged" {
+				continue
+			}
+			event := new(DKGPhaseChangedEvent)
+			err := event.FromStackItem(e.Item)
+			if err != nil {
+				return nil, fmt.Errorf("failed to deserialize DKGPhaseChangedEvent from stackitem (execution #%d, event #%d): %w", i, j, err)
+			}
+			res = append(res, event)
+		}
+	}
+
+	return res, nil
+}
+
+// FromStackItem converts provided [stackitem.Array] to DKGPhaseChangedEvent or
+// returns an error if it's not possible to do to so.
+func (e *DKGPhaseChangedEvent) FromStackItem(item *stackitem.Array) error {
+	if item == nil {
+		return errors.New("nil item")
+	}
+	arr, ok := item.Value().([]stackitem.Item)
+	if !ok {
+		return errors.New("not an array")
+	}
+	if len(arr) != 2 {
+		return errors.New("wrong number of structure elements")
+	}
+
+	var (
+		index = -1
+		err   error
+	)
+	index++
+	e.Id, err = func(item stackitem.Item) (util.Uint256, error) {
+		b, err := item.TryBytes()
+		if err != nil {
+			return util.Uint256{}, err
+		}
+		u, err := util.Uint256DecodeBytesBE(b)
+		if err != nil {
+			return util.Uint256{}, err
+		}
+		return u, nil
+	}(arr[index])
+	if err != nil {
+		return fmt.Errorf("field Id: %w", err)
+	}
+
+	index++
+	e.Phase, err = arr[index].TryInteger()
+	if err != nil {
+		return fmt.Errorf("field Phase: %w", err)
+	}
+
+	return nil
 }
 
 // ShareRequestedEventsFromApplicationLog retrieves a set of all emitted events

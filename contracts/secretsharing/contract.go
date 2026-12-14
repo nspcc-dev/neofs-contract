@@ -17,13 +17,48 @@ const (
 	committeePrefix = 2
 	requestPrefix   = 3
 	sharePrefix     = 4
+	dkgStateKey     = 5
+	dkgPacketPrefix = 6
+	descriptorKey   = 7
 	idSize          = 16
 	maxCiphertext   = 4096
 	maxCapsule      = 4096
 	maxShareSize    = 1024
-	maxCommittee    = 32
+	maxCommittee    = 255           // uint8 roster size and the positive bits of a NeoVM Integer.
 	requestLifetime = 5 * 60 * 1000 // milliseconds
 )
+
+const (
+	dkgKeys          = 1
+	dkgDeals         = 2
+	dkgResponses     = 3
+	dkgConfirmations = 4
+	dkgActive        = 5
+
+	dkgPointSize      = 65                     // Uncompressed P-256 point.
+	dkgSignatureSize  = dkgPointSize + 32      // Schnorr point and scalar.
+	dkgDealSize       = dkgPointSize + 32 + 16 // ECIES point, encrypted scalar and tag.
+	maxDescriptorSize = 32 << 10               // Includes a verification point for every member.
+	maxDKGDuration    = 24 * 60 * 60 * 1000    // Milliseconds.
+)
+
+// DKGState describes the initial ceremony. Phase is 0 before startup, then
+// 1 (keys), 2 (deals), 3 (responses), 4 (confirmations) or 5 (active).
+// Bit i of Submitted records member i's submission in the current phase.
+type DKGState struct {
+	ID        interop.Hash256
+	Phase     int
+	Deadline  int
+	Members   []interop.Hash160
+	Submitted int
+}
+
+// ActiveCommittee contains the exact descriptor agreed by all members
+// and its SHA-256 digest in the byte order expected by CreateThreshold.
+type ActiveCommittee struct {
+	Descriptor []byte
+	Commitment []byte
+}
 
 type record struct {
 	Deadline   int
@@ -72,32 +107,6 @@ func Update(nefFile, manifest []byte, data any) {
 
 // Version returns the version of the contract.
 func Version() int { return common.Version }
-
-// RegisterCommittee binds a committee commitment to the transaction signer at
-// each share index. Only the Neo committee can register a roster.
-func RegisterCommittee(commitment []byte, members []interop.Hash160) {
-	if !common.HasUpdateAccess() {
-		panic("only committee can register a roster")
-	}
-	key := committeeKey(commitment)
-	if storage.LocalGet(key) != nil {
-		panic("committee already registered")
-	}
-	if len(members) < 2 || len(members) > maxCommittee {
-		panic("invalid committee size")
-	}
-	for i, m := range members {
-		if len(m) != interop.Hash160Len {
-			panic("invalid committee member")
-		}
-		for j := range i {
-			if m.Equals(members[j]) {
-				panic("duplicate committee member")
-			}
-		}
-	}
-	storage.LocalPut(key, std.Serialize(members))
-}
 
 // GetCommitteeMember returns the registered signer at a committee share index.
 func GetCommitteeMember(commitment []byte, index int) interop.Hash160 {
@@ -334,4 +343,171 @@ func recordKey(id []byte) []byte {
 		panic("invalid record ID")
 	}
 	return append([]byte{recordPrefix}, id...)
+}
+
+// StartDKG starts a unanimous ceremony or replaces an expired attempt.
+// It snapshots the Alphabet's standard accounts in Neo committee order.
+// The transaction hash identifies the attempt. Deadline is Unix time in ms,
+// at most 24 hours after the current block, since only expired attempts can be replaced.
+func StartDKG(deadline int) interop.Hash256 {
+	if !common.HasUpdateAccess() {
+		panic("only committee can start DKG")
+	}
+	now := int(runtime.GetTime())
+	s := GetDKG()
+	if s.Phase == dkgActive {
+		panic("committee already active")
+	}
+	if s.Deadline > now {
+		panic("DKG in progress")
+	}
+	if deadline <= now || deadline > now+maxDKGDuration {
+		panic("invalid DKG deadline")
+	}
+	alphabet := common.AlphabetNodes()
+	if len(alphabet) == 0 || len(alphabet) > maxCommittee {
+		panic("invalid committee size")
+	}
+	members := make([]interop.Hash160, len(alphabet))
+	for i, key := range alphabet {
+		members[i] = interop.Hash160(contract.CreateStandardAccount(key))
+	}
+	if s.Phase != 0 {
+		clearDKGPackets()
+		storage.LocalDelete([]byte{descriptorKey})
+	}
+	id := runtime.GetScriptContainer().Hash
+	saveDKG(DKGState{ID: id, Phase: dkgKeys, Deadline: deadline, Members: members})
+	return id
+}
+
+// GetDKG returns the latest attempt, including an expired or active one.
+func GetDKG() DKGState {
+	raw := storage.LocalGet([]byte{dkgStateKey})
+	if raw == nil {
+		return DKGState{ID: make([]byte, interop.Hash256Len), Members: []interop.Hash160{}}
+	}
+	return std.Deserialize(raw).(DKGState)
+}
+
+func saveDKG(s DKGState) {
+	storage.LocalPut([]byte{dkgStateKey}, std.Serialize(s))
+	if s.Submitted == 0 {
+		runtime.Notify("DKGPhaseChanged", s.ID, s.Phase)
+	}
+}
+
+// SubmitDKGKey publishes the participant's session-specific P-256 key.
+func SubmitDKGKey(id interop.Hash256, index int, key []byte) {
+	if len(key) != dkgPointSize || key[0] != 4 {
+		panic("invalid DKG key")
+	}
+	submitDKG(id, dkgKeys, index, key)
+}
+
+// SubmitDKGDeals publishes the polynomial commitments, an encrypted deal for
+// each other participant in roster order and the dealer's signature.
+func SubmitDKGDeals(id interop.Hash256, index int, payload []byte) {
+	submitDKG(id, dkgDeals, index, payload)
+}
+
+// SubmitDKGResponse publishes a signature over all positive responses.
+// Participants verify the signatures and abort on any complaint.
+func SubmitDKGResponse(id interop.Hash256, index int, signature []byte) {
+	if len(signature) != dkgSignatureSize {
+		panic("invalid DKG response")
+	}
+	submitDKG(id, dkgResponses, index, signature)
+}
+
+// ConfirmDKG attests to the participant's locally derived descriptor after
+// persisting its share. Only the last matching confirmation activates it.
+func ConfirmDKG(id interop.Hash256, index int, descriptor []byte) {
+	if len(descriptor) == 0 || len(descriptor) > maxDescriptorSize {
+		panic("invalid committee descriptor")
+	}
+	submitDKG(id, dkgConfirmations, index, descriptor)
+}
+
+func submitDKG(id interop.Hash256, phase, index int, payload []byte) {
+	s := GetDKG()
+	if !s.ID.Equals(id) || s.Phase != phase {
+		panic("unexpected DKG session or phase")
+	}
+	if s.Deadline <= int(runtime.GetTime()) {
+		panic("DKG expired")
+	}
+	size := len(s.Members)
+	if phase == dkgDeals {
+		threshold := size*2/3 + 1
+		if len(payload) != threshold*dkgPointSize+(size-1)*dkgDealSize+dkgSignatureSize {
+			panic("invalid DKG deals")
+		}
+	}
+	if index < 0 || index >= size || !runtime.CheckWitness(s.Members[index]) {
+		panic("DKG member witness required")
+	}
+	bit := 1 << index
+	if s.Submitted&bit != 0 {
+		panic("DKG slot already filled")
+	}
+	if phase == dkgConfirmations {
+		if s.Submitted == 0 {
+			storage.LocalPut([]byte{descriptorKey}, payload)
+		} else if !crypto.Sha256(payload).Equals(crypto.Sha256(storage.LocalGet([]byte{descriptorKey}))) {
+			panic("committee descriptor mismatch")
+		}
+	} else {
+		storage.LocalPut(dkgPacketKey(phase, index), payload)
+	}
+	s.Submitted |= bit
+	// Avoid computing 1<<255, which overflows NeoVM's signed Integer.
+	high := 1 << (size - 1)
+	if s.Submitted == high|(high-1) {
+		s.Phase++
+		s.Submitted = 0
+		if s.Phase == dkgActive {
+			key := committeeKey(crypto.Sha256(payload))
+			if storage.LocalGet(key) != nil {
+				panic("committee already registered")
+			}
+			storage.LocalPut(key, std.Serialize(s.Members))
+			clearDKGPackets()
+		}
+	}
+	saveDKG(s)
+}
+
+// GetDKGPacket returns a key, deal bundle or response until activation or restart.
+func GetDKGPacket(id interop.Hash256, phase, index int) []byte {
+	s := GetDKG()
+	if s.Phase == 0 || !s.ID.Equals(id) || phase < dkgKeys || phase > dkgResponses || index < 0 || index >= len(s.Members) {
+		panic("invalid DKG packet slot")
+	}
+	packet := storage.LocalGet(dkgPacketKey(phase, index))
+	if packet == nil {
+		panic("DKG packet not found")
+	}
+	return packet
+}
+
+// GetActiveCommittee returns the public key material after unanimous confirmation.
+func GetActiveCommittee() ActiveCommittee {
+	if GetDKG().Phase != dkgActive {
+		panic("committee not active")
+	}
+	descriptor := storage.LocalGet([]byte{descriptorKey})
+	return ActiveCommittee{Descriptor: descriptor, Commitment: crypto.Sha256(descriptor)}
+}
+
+func dkgPacketKey(phase, index int) []byte {
+	key := append([]byte{dkgPacketPrefix}, byte(phase))
+	return append(key, byte(index))
+}
+
+func clearDKGPackets() {
+	it := storage.LocalFind([]byte{dkgPacketPrefix}, storage.KeysOnly)
+	for iterator.Next(it) {
+		storage.LocalDelete(iterator.Value(it).([]byte))
+	}
 }

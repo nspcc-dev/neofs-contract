@@ -1,7 +1,13 @@
 name: "NeoFS Secret Sharing"
 supportedstandards: ["NEP-22"]
-safemethods: ["getCommitteeMember", "getThreshold", "getShareRequest", "getShares", "hasShare", "version"]
+safemethods: ["getDKG", "getDKGPacket", "getActiveCommittee", "getCommitteeMember", "getThreshold", "getShareRequest", "getShares", "hasShare", "version"]
 events:
+  - name: DKGPhaseChanged
+    parameters:
+      - name: id
+        type: Hash256
+      - name: phase
+        type: Integer
   - name: ShareRequested
     parameters:
       - name: requestID
