@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"math/big"
 	"path"
 	"slices"
 	"testing"
@@ -86,4 +87,32 @@ func TestNeoFS_AlphabetList(t *testing.T) {
 	}
 
 	e.Invoke(t, stackitem.NewArray(arr), "alphabetList")
+}
+
+func TestNeoFS_Withdraw(t *testing.T) {
+	const (
+		alphabetSize = 4
+		withdrawFee  = int64(1_0000_0000)
+	)
+
+	e, _, _ := newNeoFSInvoker(t, alphabetSize, "WithdrawFee", withdrawFee)
+	user := e.NewAccount(t)
+	userHash := user.ScriptHash()
+	userInv := e.WithSigners(user)
+
+	gasInv := e.CommitteeInvoker(e.NativeHash(t, nativenames.Gas))
+	var procHash util.Uint160
+
+	userInv.InvokeFail(t, "non positive amount number", "withdraw", userHash, -1)
+	userInv.InvokeFail(t, "non positive amount number", "withdraw", userHash, 0)
+
+	gasInv.Invoke(t, int64(0), "balanceOf", procHash)
+
+	txHash := userInv.Invoke(t, stackitem.Null{}, "withdraw", userHash, 1)
+	res := e.GetTxExecResult(t, txHash)
+	require.Len(t, res.Events, 2)
+	assertNotificationEvent(t, res.Events[0], "Transfer", userHash[:], procHash[:], big.NewInt(withdrawFee))
+	assertNotificationEvent(t, res.Events[1], "Withdraw", userHash[:], big.NewInt(1_0000_0000), txHash[:])
+
+	gasInv.Invoke(t, withdrawFee, "balanceOf", procHash)
 }
