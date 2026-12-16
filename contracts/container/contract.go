@@ -131,6 +131,13 @@ const (
 	userLoadKeyPrefix          = 'e'
 	billingInfoKeyPrefix       = 'f'
 	infoPrefix                 = 0
+	statisticsContractKey      = 1
+
+	statisticsContractName           = "statistics"
+	statisticsMigrationNotStarted    = 0
+	statisticsMigrationInProgress    = 1
+	statisticsMigrationDone          = 2
+	errStatisticsMigrationInProgress = "migration to statistics contract is in progress"
 
 	// default SOA record field values.
 	defaultRefresh = 3600                 // 1 hour
@@ -653,13 +660,16 @@ func CommitContainerListUpdate(cID interop.Hash256, replicas []uint8) {
 
 	common.CheckAlphabetWitness()
 
+	statsAddr := statisticsContractForWrite()
+
 	oldNodesPrefix := append([]byte{nodesPrefix}, cID...)
 	newNodesPrefix := append([]byte{nextEpochNodesPrefix}, cID...)
 	replicasPrefix := append([]byte{replicasNumberPrefix}, cID...)
 
 	var (
-		spaceDiff int
-		objsDiff  int
+		spaceDiff     int
+		objsDiff      int
+		departedNodes []interop.Hash160
 	)
 	oldNodes := storage.LocalFind(oldNodesPrefix, storage.None)
 	for iterator.Next(oldNodes) {
@@ -679,16 +689,20 @@ func CommitContainerListUpdate(cID interop.Hash256, replicas []uint8) {
 		}
 
 		if !stillInNetmap {
-			reportKey := append([]byte{reportersPrefix}, oldNode.k[1:1+interop.Hash256Len]...)
-			reportKey = append(reportKey, oldNode.k[1+interop.Hash256Len+1:]...)
-			reportRaw := storage.LocalGet(reportKey)
-			if reportRaw != nil {
-				report := std.Deserialize(reportRaw).(NodeReport)
+			if statsAddr != nil {
+				departedNodes = append(departedNodes, interop.Hash160(oldNode.k[1+interop.Hash256Len+1:]))
+			} else {
+				reportKey := append([]byte{reportersPrefix}, oldNode.k[1:1+interop.Hash256Len]...)
+				reportKey = append(reportKey, oldNode.k[1+interop.Hash256Len+1:]...)
+				reportRaw := storage.LocalGet(reportKey)
+				if reportRaw != nil {
+					report := std.Deserialize(reportRaw).(NodeReport)
 
-				spaceDiff -= report.ContainerSize
-				objsDiff -= report.NumberOfObjects
+					spaceDiff -= report.ContainerSize
+					objsDiff -= report.NumberOfObjects
 
-				storage.LocalDelete(reportKey)
+					storage.LocalDelete(reportKey)
+				}
 			}
 		}
 
@@ -721,7 +735,13 @@ func CommitContainerListUpdate(cID interop.Hash256, replicas []uint8) {
 
 	// update reports stat after netmap change
 
-	if spaceDiff != 0 || objsDiff != 0 {
+	if statsAddr != nil {
+		if len(departedNodes) > 0 {
+			if owner := getOwnerByID(cID); owner != nil {
+				contract.Call(statsAddr, "removeContainerNodeReports", contract.All, cID, owner, departedNodes)
+			}
+		}
+	} else if spaceDiff != 0 || objsDiff != 0 {
 		// summary update
 
 		summaryKey := append([]byte{reportsSummary}, cID...)
@@ -852,8 +872,16 @@ func GetEACLData(id []byte) []byte {
 // a total number of container's object storage node have.
 //
 // If the container doesn't exist, it panics with [cst.NotFoundError].
+//
+// Deprecated: use statistics contract instead.
 func PutReport(cid interop.Hash256, sizeBytes, objsNumber int, pubKey interop.PublicKey) {
 	common.CheckWitness(pubKey)
+
+	if statsAddr := statisticsContractForWrite(); statsAddr != nil {
+		contract.Call(statsAddr, "putContainerReport", contract.All, cid, sizeBytes, objsNumber, pubKey)
+		return
+	}
+
 	owner := getOwnerByID(cid)
 	if owner == nil {
 		panic(cst.NotFoundError)
@@ -963,7 +991,12 @@ func PutReport(cid interop.Hash256, sizeBytes, objsNumber int, pubKey interop.Pu
 
 // GetTakenSpaceByUser returns total load space in all containers user owns.
 // If user have no containers, it returns 0.
+//
+// Deprecated: use statistics contract instead.
 func GetTakenSpaceByUser(user []byte) int {
+	if statsAddr := statisticsContractIfMigrated(); statsAddr != nil {
+		return contract.Call(statsAddr, "getTakenSpaceByUser", contract.ReadOnly, user).(int)
+	}
 	return getTakenSpaceByKey(userTotalStorageKey(user))
 }
 
@@ -999,7 +1032,12 @@ func updateUserTakenSpace(owner []byte, diff int) {
 //
 // If the container doesn't exist, it panics with [cst.NotFoundError]. If no
 // reports were claimed, it returns zero values.
+//
+// Deprecated: use statistics contract instead.
 func GetNodeReportSummary(cid interop.Hash256) NodeReportSummary {
+	if statsAddr := statisticsContractIfMigrated(); statsAddr != nil {
+		return contract.Call(statsAddr, "getContainerNodeReportSummary", contract.ReadOnly, cid).(NodeReportSummary)
+	}
 	if storage.LocalGet(append([]byte{infoPrefix}, cid...)) == nil {
 		panic(cst.NotFoundError)
 	}
@@ -1018,7 +1056,12 @@ func GetNodeReportSummary(cid interop.Hash256) NodeReportSummary {
 //
 // If the container doesn't exist, it panics with [cst.NotFoundError]. If no
 // reports were claimed, it returns zero values.
+//
+// Deprecated: use statistics contract instead.
 func GetReportByNode(cid interop.Hash256, pubKey interop.PublicKey) NodeReport {
+	if statsAddr := statisticsContractIfMigrated(); statsAddr != nil {
+		return contract.Call(statsAddr, "getContainerReportByNode", contract.ReadOnly, cid, pubKey).(NodeReport)
+	}
 	if storage.LocalGet(append([]byte{infoPrefix}, cid...)) == nil {
 		panic(cst.NotFoundError)
 	}
@@ -1042,7 +1085,12 @@ func getReportByKey(key []byte) NodeReport {
 //
 // If the container doesn't exist, it panics with [cst.NotFoundError]. If no
 // reports were claimed, it returns zero values.
+//
+// Deprecated: use statistics contract instead.
 func GetReportByAccount(cid interop.Hash256, acc interop.Hash160) NodeReport {
+	if statsAddr := statisticsContractIfMigrated(); statsAddr != nil {
+		return contract.Call(statsAddr, "getContainerReportByAccount", contract.ReadOnly, cid, acc).(NodeReport)
+	}
 	if storage.LocalGet(append([]byte{infoPrefix}, cid...)) == nil {
 		panic(cst.NotFoundError)
 	}
@@ -1057,7 +1105,12 @@ func GetReportByAccount(cid interop.Hash256, acc interop.Hash160) NodeReport {
 
 // IterateReports method returns iterator over nodes' reports
 // that were claimed for specified epoch and container.
+//
+// Deprecated: use statistics contract instead.
 func IterateReports(cid interop.Hash256) iterator.Iterator {
+	if statsAddr := statisticsContractIfMigrated(); statsAddr != nil {
+		return contract.Call(statsAddr, "iterateContainerReports", contract.ReadOnly, cid).(iterator.Iterator)
+	}
 	if len(cid) != interop.Hash256Len {
 		panic("invalid container id")
 	}
@@ -1071,7 +1124,12 @@ func IterateReports(cid interop.Hash256) iterator.Iterator {
 //
 // If the container doesn't exist, it panics with [cst.NotFoundError]. If no
 // reports were claimed, it returns zero values.
+//
+// Deprecated: use statistics contract instead.
 func GetBillingStatByNode(cid interop.Hash256, pubKey interop.PublicKey) EpochBillingStat {
+	if statsAddr := statisticsContractIfMigrated(); statsAddr != nil {
+		return contract.Call(statsAddr, "getContainerBillingStatByNode", contract.ReadOnly, cid, pubKey).(EpochBillingStat)
+	}
 	if storage.LocalGet(append([]byte{infoPrefix}, cid...)) == nil {
 		panic(cst.NotFoundError)
 	}
@@ -1088,7 +1146,12 @@ func GetBillingStatByNode(cid interop.Hash256, pubKey interop.PublicKey) EpochBi
 
 // IterateBillingStats method returns iterator over container's billing
 // statistics made based on [NodeReport].
+//
+// Deprecated: use statistics contract instead.
 func IterateBillingStats(cid interop.Hash256) iterator.Iterator {
+	if statsAddr := statisticsContractIfMigrated(); statsAddr != nil {
+		return contract.Call(statsAddr, "iterateContainerBillingStats", contract.ReadOnly, cid).(iterator.Iterator)
+	}
 	if len(cid) != interop.Hash256Len {
 		panic("invalid container id")
 	}
@@ -1101,7 +1164,12 @@ func IterateBillingStats(cid interop.Hash256) iterator.Iterator {
 // that have been registered for the specified epoch. Items returned from this iterator
 // are key-value pairs with keys having container ID as a prefix and values being
 // [NodeReportSummary] structures.
+//
+// Deprecated: use statistics contract instead.
 func IterateAllReportSummaries() iterator.Iterator {
+	if statsAddr := statisticsContractIfMigrated(); statsAddr != nil {
+		return contract.Call(statsAddr, "iterateAllContainerReportSummaries", contract.ReadOnly).(iterator.Iterator)
+	}
 	return storage.LocalFind([]byte{reportsSummary}, storage.RemovePrefix|storage.DeserializeValues)
 }
 
@@ -1128,6 +1196,8 @@ func IterateUserQuotas() iterator.Iterator {
 // without denial of service. Call must be signed by cID's owner. Limit can be
 // changed with a repeated call. See also [SetHardContainerQuota].
 // Panics if cID is incorrect or container does not exist.
+//
+// Deprecated: use statistics contract instead.
 func SetSoftContainerQuota(cID interop.Hash256, size int) {
 	setContainerQuota(cID, size, false)
 }
@@ -1138,6 +1208,8 @@ func SetSoftContainerQuota(cID interop.Hash256, size int) {
 // Call must be signed by cID's owner. Limit can be changed with a repeated
 // call. See also [SetSoftContainerQuota].
 // Panics if cID is incorrect or container does not exist.
+//
+// Deprecated: use statistics contract instead.
 func SetHardContainerQuota(cID interop.Hash256, size int) {
 	setContainerQuota(cID, size, true)
 }
@@ -1163,6 +1235,15 @@ func setContainerQuota(cID interop.Hash256, size int, hard bool) {
 
 	checkQuotaSigner(common.WalletToScriptHash(ownerID))
 
+	if statsAddr := statisticsContractForWrite(); statsAddr != nil {
+		if hard {
+			contract.Call(statsAddr, "setHardContainerQuota", contract.All, cID, size)
+		} else {
+			contract.Call(statsAddr, "setSoftContainerQuota", contract.All, cID, size)
+		}
+		return
+	}
+
 	var q Quota
 	v := storage.LocalGet(containerQuotaKey(cID))
 	if v != nil {
@@ -1182,7 +1263,12 @@ func setContainerQuota(cID interop.Hash256, size int, hard bool) {
 // limitation has been set, returns empty values (both limitations are set
 // to 0). Non-positive limitation must be treated as no limits.
 // Panics if cID is incorrect or container does not exist.
+//
+// Deprecated: use statistics contract instead.
 func ContainerQuota(cID interop.Hash256) Quota {
+	if statsAddr := statisticsContractIfMigrated(); statsAddr != nil {
+		return contract.Call(statsAddr, "containerQuota", contract.ReadOnly, cID).(Quota)
+	}
 	if len(cID) != interop.Hash256Len {
 		panic("invalid container id")
 	}
@@ -1207,6 +1293,8 @@ func ContainerQuota(cID interop.Hash256) Quota {
 // by user. Limit can be changed with a repeated call. See also
 // [SetHardUserQuota].
 // Panics if user is incorrect.
+//
+// Deprecated: use statistics contract instead.
 func SetSoftUserQuota(user []byte, size int) {
 	setUserQuota(user, size, false)
 }
@@ -1217,6 +1305,8 @@ func SetSoftUserQuota(user []byte, size int) {
 // refuse any further PUTs. Call must be signed by user. Limit can be changed
 // with a repeated call. See also [SetSoftUserQuota].
 // Panics if user is incorrect.
+//
+// Deprecated: use statistics contract instead.
 func SetHardUserQuota(user []byte, size int) {
 	setUserQuota(user, size, true)
 }
@@ -1227,6 +1317,15 @@ func setUserQuota(user []byte, size int, hard bool) {
 	}
 
 	checkQuotaSigner(common.WalletToScriptHash(user))
+
+	if statsAddr := statisticsContractForWrite(); statsAddr != nil {
+		if hard {
+			contract.Call(statsAddr, "setHardUserQuota", contract.All, user, size)
+		} else {
+			contract.Call(statsAddr, "setSoftUserQuota", contract.All, user, size)
+		}
+		return
+	}
 
 	var q Quota
 	v := storage.LocalGet(userQuotaKey(user))
@@ -1247,7 +1346,12 @@ func setUserQuota(user []byte, size int, hard bool) {
 // limitation has been set, returns empty values (both limitations are set
 // to 0). Non-positive limitation must be treated as no limits.
 // Panics if user is incorrect.
+//
+// Deprecated: use statistics contract instead.
 func UserQuota(user []byte) Quota {
+	if statsAddr := statisticsContractIfMigrated(); statsAddr != nil {
+		return contract.Call(statsAddr, "userQuota", contract.ReadOnly, user).(Quota)
+	}
 	if len(user) != common.NeoFSUserAccountLength {
 		panic("invalid user id")
 	}
@@ -1357,6 +1461,9 @@ func Transfer(to interop.Hash160, tokenID []byte, data any) bool {
 	from := cnr.Owner
 
 	if !from.Equals(to) {
+		statsAddr := statisticsContractForWrite()
+
+		fromAddr := scriptHashToAddress(from)
 		toAddr := scriptHashToAddress(to)
 
 		cnr.Owner = to
@@ -1365,13 +1472,15 @@ func Transfer(to interop.Hash160, tokenID []byte, data any) bool {
 		runtime.Notify("ContainerUpdated", interop.Hash256(tokenID), cnr.Revision)
 
 		storage.LocalPut(key, std.Serialize(cnr))
-		storage.LocalDelete(append(append([]byte{ownerKeyPrefix}, scriptHashToAddress(from)...), tokenID...))
+		storage.LocalDelete(append(append([]byte{ownerKeyPrefix}, fromAddr...), tokenID...))
 		storage.LocalPut(append(append([]byte{ownerKeyPrefix}, toAddr...), tokenID...), tokenID)
 
-		if cnrSizeItem := storage.LocalGet(append([]byte{reportsSummary}, tokenID...)); cnrSizeItem != nil {
-			cnrSize := convert.ToInteger(cnrSizeItem)
-			updateUserTakenSpace(scriptHashToAddress(from), -cnrSize)
-			updateUserTakenSpace(scriptHashToAddress(to), cnrSize)
+		if statsAddr != nil {
+			contract.Call(statsAddr, "transferContainer", contract.All, tokenID, fromAddr, toAddr)
+		} else if cnrSizeItem := storage.LocalGet(append([]byte{reportsSummary}, tokenID...)); cnrSizeItem != nil {
+			summary := std.Deserialize(cnrSizeItem).(NodeReportSummary)
+			updateUserTakenSpace(fromAddr, -summary.ContainerSize)
+			updateUserTakenSpace(toAddr, summary.ContainerSize)
 		}
 	}
 
@@ -1464,13 +1573,21 @@ func onNEP11Payment(tokenID []byte, from, to interop.Hash160, data any) {
 }
 
 func removeContainer(id []byte, owner []byte) {
-	// reports stat update
+	if statsAddr := statisticsContractForWrite(); statsAddr != nil {
+		contract.Call(statsAddr, "removeContainer", contract.All, id, owner)
+	} else {
+		// reports stat update
+		summaryKey := append([]byte{reportsSummary}, id...)
+		summaryRaw := storage.LocalGet(summaryKey)
+		if summaryRaw != nil {
+			rSummary := std.Deserialize(summaryRaw).(NodeReportSummary)
+			updateUserTakenSpace(owner, -rSummary.ContainerSize)
+		}
 
-	summaryKey := append([]byte{reportsSummary}, id...)
-	summaryRaw := storage.LocalGet(summaryKey)
-	if summaryRaw != nil {
-		rSummary := std.Deserialize(summaryRaw).(NodeReportSummary)
-		updateUserTakenSpace(owner, -rSummary.ContainerSize)
+		deleteByPrefix(append([]byte{reportersPrefix}, id...))
+		deleteByPrefix(append([]byte{billingInfoKeyPrefix}, id...))
+		storage.LocalDelete(containerQuotaKey(id))
+		storage.LocalDelete(summaryKey)
 	}
 
 	// indexes clean up
@@ -1482,14 +1599,56 @@ func removeContainer(id []byte, owner []byte) {
 	deleteByPrefix(append([]byte{nodesPrefix}, id...))
 	deleteByPrefix(append([]byte{nextEpochNodesPrefix}, id...))
 	deleteByPrefix(append([]byte{replicasNumberPrefix}, id...))
-	deleteByPrefix(append([]byte{reportersPrefix}, id...))
-	deleteByPrefix(append([]byte{billingInfoKeyPrefix}, id...))
-	storage.LocalDelete(containerQuotaKey(id))
-	storage.LocalDelete(summaryKey)
 
 	storage.LocalDelete(append([]byte{infoPrefix}, id...))
 	storage.LocalDelete(append(eACLPrefix, id...))
 	storage.LocalPut(append([]byte{deletedKeyPrefix}, id...), []byte{})
+}
+
+func resolveStatisticsContract(nnsAddr interop.Hash160) (addr interop.Hash160) {
+	defer func() {
+		if r := recover(); r != nil {
+			addr = nil
+		}
+	}()
+	return common.ResolveFSContractWithNNS(nnsAddr, statisticsContractName)
+}
+
+func statisticsContract() (interop.Hash160, int, bool) {
+	if addr := storage.LocalGet([]byte{statisticsContractKey}); addr != nil {
+		return interop.Hash160(addr), statisticsMigrationDone, true
+	}
+
+	nnsAddr := interop.Hash160(storage.LocalGet([]byte(nnsContractKey)))
+	addr := resolveStatisticsContract(nnsAddr)
+	if len(addr) != interop.Hash160Len || management.GetContract(addr) == nil {
+		return nil, statisticsMigrationNotStarted, false
+	}
+
+	state := contract.Call(addr, "migrationState", contract.ReadOnly).(int)
+	return addr, state, false
+}
+
+func statisticsContractIfMigrated() interop.Hash160 {
+	addr, state, _ := statisticsContract()
+	if state == statisticsMigrationDone {
+		return addr
+	}
+	return nil
+}
+
+func statisticsContractForWrite() interop.Hash160 {
+	addr, state, cached := statisticsContract()
+	if state == statisticsMigrationInProgress {
+		panic(errStatisticsMigrationInProgress)
+	}
+	if state == statisticsMigrationDone {
+		if !cached {
+			storage.LocalPut([]byte{statisticsContractKey}, addr)
+		}
+		return addr
+	}
+	return nil
 }
 
 func getOwnerByID(cid []byte) []byte {

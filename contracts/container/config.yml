@@ -9,7 +9,9 @@ safemethods: ["alias", "count", "containersOf", "owner", "nodes", "hasNode", "re
               "getReportByAccount"]
 permissions:
   - methods: ["update", "addKey", "transferX", "register", "registerTLD", "addRecord", "deleteRecords",
-              "unsubscribeFromNewEpoch", "onNEP11Payment"]
+              "unsubscribeFromNewEpoch", "onNEP11Payment", "removeContainer", "removeContainerNodeReports",
+              "transferContainer", "putContainerReport", "setSoftContainerQuota", "setHardContainerQuota",
+              "setSoftUserQuota", "setHardUserQuota"]
 events:
   - name: AttributeChanged
     parameters:
