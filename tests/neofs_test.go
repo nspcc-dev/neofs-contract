@@ -18,10 +18,10 @@ import (
 
 const neofsPath = "../contracts/neofs"
 
-func deployNeoFSContract(t *testing.T, e *neotest.Executor, addrProc util.Uint160,
+func deployNeoFSContract(t *testing.T, e *neotest.Executor, notaryDisabled bool, addrProc util.Uint160,
 	pubs keys.PublicKeys, config ...any) util.Uint160 {
 	args := make([]any, 5)
-	args[0] = false
+	args[0] = notaryDisabled
 	args[1] = addrProc
 
 	arr := make([]any, len(pubs))
@@ -62,7 +62,7 @@ func newNeoFSInvoker(t *testing.T, n int, config ...any) (*neotest.ContractInvok
 	}
 
 	alphabet := neotest.NewMultiSigner(accounts...)
-	h := deployNeoFSContract(t, e, util.Uint160{}, pubs, config...)
+	h := deployNeoFSContract(t, e, false, util.Uint160{}, pubs, config...)
 
 	gasHash, err := e.Chain.GetNativeContractScriptHash(nativenames.Gas)
 	require.NoError(t, err)
@@ -115,4 +115,63 @@ func TestNeoFS_Withdraw(t *testing.T) {
 	assertNotificationEvent(t, res.Events[1], "Withdraw", userHash[:], big.NewInt(1_0000_0000), txHash[:])
 
 	gasInv.Invoke(t, withdrawFee, "balanceOf", procHash)
+}
+
+func TestNeoFS_SetConfigNotaryDisabled(t *testing.T) {
+	setup := func(t *testing.T, n int) (*neotest.ContractInvoker, []neotest.Signer) {
+		e := newExecutor(t)
+
+		signers := make([]neotest.Signer, n)
+		pubs := make(keys.PublicKeys, n)
+		for i := range n {
+			signers[i] = e.NewAccount(t)
+			pubs[i] = signers[i].(neotest.SingleSigner).Account().PublicKey()
+		}
+
+		h := deployNeoFSContract(t, e, true, util.Uint160{}, pubs)
+		return e.CommitteeInvoker(h), signers
+	}
+
+	t.Run("single alphabet", func(t *testing.T) {
+		inv, alphabet := setup(t, 1)
+		nonAlpha := inv.NewAccount(t)
+
+		id := []byte{1}
+		key := []byte("TestKey")
+		val := []byte("TestVal")
+
+		inv.WithSigners(nonAlpha).InvokeFail(t, "this method must be invoked by alphabet", "setConfig", id, key, val)
+		inv.Invoke(t, stackitem.Null{}, "config", key)
+
+		txHash := inv.WithSigners(alphabet[0]).Invoke(t, stackitem.Null{}, "setConfig", id, key, val)
+		res := inv.GetTxExecResult(t, txHash)
+		require.Len(t, res.Events, 1)
+		assertNotificationEvent(t, res.Events[0], "SetConfig", id, key, val)
+
+		inv.Invoke(t, val, "config", key)
+	})
+
+	t.Run("multi alphabet", func(t *testing.T) {
+		inv, alphabet := setup(t, 4)
+		nonAlpha := inv.NewAccount(t)
+
+		id := []byte{2}
+		key := []byte("TestKey")
+		val := []byte("TestVal")
+
+		inv.WithSigners(nonAlpha).InvokeFail(t, "this method must be invoked by alphabet", "setConfig", id, key, val)
+
+		for i := range 2 {
+			txHash := inv.WithSigners(alphabet[i]).Invoke(t, stackitem.Null{}, "setConfig", id, key, val)
+			require.Empty(t, inv.GetTxExecResult(t, txHash).Events)
+			inv.Invoke(t, stackitem.Null{}, "config", key)
+		}
+
+		txHash := inv.WithSigners(alphabet[2]).Invoke(t, stackitem.Null{}, "setConfig", id, key, val)
+		res := inv.GetTxExecResult(t, txHash)
+		require.Len(t, res.Events, 1)
+		assertNotificationEvent(t, res.Events[0], "SetConfig", id, key, val)
+
+		inv.Invoke(t, val, "config", key)
+	})
 }
