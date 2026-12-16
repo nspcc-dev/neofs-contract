@@ -2145,6 +2145,28 @@ func TestContainerTransfer(t *testing.T) {
 	cmtInv.Invoke(t, stackitem.Null{}, "remove", id[:], anyValidInvocScript, anyValidVerifScript, anyValidSessionToken)
 
 	usr2Inv.InvokeFail(t, containerconst.ErrorDeleted, "transfer", usr1Acc, id[:], nil)
+
+	t.Run("user taken space", func(t *testing.T) {
+		node := newStorageNode(t, cmtInv)
+		cnr2 := newTestContainer(usr1)
+		balanceMint(t, balInv, usr1Acc, containerFee, []byte{})
+		cmtInv.Invoke(t, cnr2.id[:], "createV2", cnr2.structure, cnr2.invocationScript, cnr2.verificationScript, cnr2.sessionToken)
+		cmtInv.Invoke(t, stackitem.Null{}, "addNextEpochNodes", cnr2.id[:], 0, []any{node.pub})
+		cmtInv.Invoke(t, stackitem.Null{}, "commitContainerListUpdate", cnr2.id[:], []uint8{1})
+
+		const reportedSize = 1234
+		cmtInv.WithSigners(node.signer).Invoke(t, stackitem.Null{}, "putReport", cnr2.id[:], reportedSize, 5, node.pub)
+
+		usr1NeoFS := user.NewFromScriptHash(usr1Acc)
+		usr2NeoFS := user.NewFromScriptHash(usr2Acc)
+		cmtInv.Invoke(t, stackitem.Make(reportedSize), "getTakenSpaceByUser", usr1NeoFS[:])
+		cmtInv.Invoke(t, stackitem.Make(0), "getTakenSpaceByUser", usr2NeoFS[:])
+
+		cmtInv.NewInvoker(cmtInv.Hash, usr1, usr2).Invoke(t, true, "transfer", usr2Acc, cnr2.id[:], nil)
+
+		cmtInv.Invoke(t, stackitem.Make(0), "getTakenSpaceByUser", usr1NeoFS[:])
+		cmtInv.Invoke(t, stackitem.Make(reportedSize), "getTakenSpaceByUser", usr2NeoFS[:])
+	})
 }
 
 func TestContainerOwnerOf(t *testing.T) {
