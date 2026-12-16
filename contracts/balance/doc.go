@@ -101,6 +101,8 @@ Key-value storage format:
    unpaid containers index, stores epoch when container was marked unpaid
  - 'e'<cid> -> int
    paid containers index, stores epoch when container was last paid for
+ - 'f' -> interop.Hash160
+   Statistics contract reference (cached lazily after migration completes)
 
 # Accounting
 Contract stores information about all NeoFS accounts.

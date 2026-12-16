@@ -49,6 +49,9 @@ const (
 	unpaidContainersPrefix = 'd'
 	paidContainersPrefix   = 'e'
 
+	statisticsContractKey   = 'f'
+	statisticsMigrationDone = 2
+
 	gigabyte = 1 << 30
 )
 
@@ -255,7 +258,7 @@ func Burn(from interop.Hash160, amount int, txDetails []byte) {
 	runtime.Log("assets were burned")
 }
 
-// epochBillingStat is a copy of github.com/nspcc-dev/neofs-contract/contracts/container.EpochBillingStat
+// epochBillingStat is a copy of github.com/nspcc-dev/neofs-contract/contracts/statistics.ContainerEpochBillingStat
 // to prevent cross-contract imports that may fail due to internal `_deploy` calls.
 type epochBillingStat struct {
 	Account interop.Hash160
@@ -270,7 +273,7 @@ type epochBillingStat struct {
 	PreviousEpochAverageSize int
 }
 
-// nodeReport is a (sufficient) part of github.com/nspcc-dev/neofs-contract/contracts/container.NodeReport
+// nodeReport is a (sufficient) part of github.com/nspcc-dev/neofs-contract/contracts/statistics.ContainerNodeReport
 // to prevent cross-contract imports that may fail due to internal `_deploy` calls.
 type nodeReport struct {
 	PublicKey interop.PublicKey
@@ -315,7 +318,16 @@ func SettleContainerPayment(cid interop.Hash256) bool {
 		return false // Already paid.
 	}
 
-	it := contract.Call(containerContractAddr, "iterateBillingStats", contract.ReadOnly, cid).(iterator.Iterator)
+	statsContractAddr := getStatisticsContract()
+	iterateBillingStatsMethod := "iterateContainerBillingStats"
+	getReportByAccountMethod := "getContainerReportByAccount"
+	if statsContractAddr == nil {
+		statsContractAddr = containerContractAddr
+		iterateBillingStatsMethod = "iterateBillingStats"
+		getReportByAccountMethod = "getReportByAccount"
+	}
+
+	it := contract.Call(statsContractAddr, iterateBillingStatsMethod, contract.ReadOnly, cid).(iterator.Iterator)
 	for iterator.Next(it) {
 		var (
 			r    = iterator.Value(it).(epochBillingStat)
@@ -342,7 +354,7 @@ func SettleContainerPayment(cid interop.Hash256) bool {
 			continue
 		}
 
-		var rep = contract.Call(containerContractAddr, "getReportByAccount", contract.ReadOnly, cid, r.Account).(nodeReport)
+		var rep = contract.Call(statsContractAddr, getReportByAccountMethod, contract.ReadOnly, cid, r.Account).(nodeReport)
 		if len(rep.PublicKey) != interop.PublicKeyCompressedLen {
 			continue
 		}
@@ -526,4 +538,30 @@ func getContractHash(storageKey byte, nnsKey string) interop.Hash160 {
 	}
 
 	return interop.Hash160(contractH)
+}
+
+func resolveStatisticsContract(nnsAddr interop.Hash160) (addr interop.Hash160) {
+	defer func() {
+		if r := recover(); r != nil {
+			addr = nil
+		}
+	}()
+	return common.ResolveFSContractWithNNS(nnsAddr, "statistics")
+}
+
+func getStatisticsContract() interop.Hash160 {
+	if addr := storage.LocalGet([]byte{statisticsContractKey}); addr != nil {
+		return interop.Hash160(addr)
+	}
+
+	addr := resolveStatisticsContract(common.InferNNSHash())
+	if len(addr) != interop.Hash160Len || management.GetContract(addr) == nil {
+		return nil
+	}
+	if contract.Call(addr, "migrationState", contract.ReadOnly).(int) != statisticsMigrationDone {
+		return nil
+	}
+
+	storage.LocalPut([]byte{statisticsContractKey}, addr)
+	return addr
 }
