@@ -174,7 +174,7 @@ func Withdraw(user interop.Hash160, amount int) {
 		panic("you should be the owner of the wallet")
 	}
 
-	if amount < 0 {
+	if amount <= 0 {
 		panic("non positive amount number")
 	}
 
