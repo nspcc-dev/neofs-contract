@@ -39,6 +39,7 @@ func ExampleContractReader_ResolveFSContract() {
 		nns.NameNetmap,
 		nns.NameProxy,
 		nns.NameReputation,
+		nns.NameStatistics,
 	} {
 		addr, err := nnsContract.ResolveFSContract(name)
 		if err != nil {
