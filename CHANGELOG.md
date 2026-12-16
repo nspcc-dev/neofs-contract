@@ -14,6 +14,7 @@ Changelog for NeoFS Contract
 ### Fixed
 - Stale NNS records retained when an expired domain was re-registered (#654)
 - `neofs.Withdraw` accepting zero amount (#657)
+- `neofs.SetConfig` allowing non-Alphabet accounts to invoke it in notary-disabled mode (#656)
 
 ## [0.29.0] - 2026-12-03
 
