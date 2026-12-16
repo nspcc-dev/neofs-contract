@@ -760,6 +760,18 @@ func Nodes(cID interop.Hash256, placementVector uint8) iterator.Iterator {
 	return storage.LocalFind(key, storage.ValuesOnly)
 }
 
+// HasNode reports whether the storage node with the given public key belongs
+// to the container.
+func HasNode(cID interop.Hash256, key interop.PublicKey) bool {
+	if len(cID) != interop.Hash256Len {
+		panic(cst.ErrorInvalidContainerID + ": length: " + std.Itoa10(len(cID)))
+	}
+	if len(key) != interop.PublicKeyCompressedLen {
+		panic(cst.ErrorInvalidPublicKey + ": length: " + std.Itoa10(len(key)))
+	}
+	return nodeFromContainer(cID, key)
+}
+
 // PutEACLOverloaded is the same PutEACL but with the original NeoFS requests.
 func PutEACLOverloaded(eACL []byte, originalRequest []byte) {
 	PutEACL(eACL, nil, nil, nil)
@@ -1091,6 +1103,23 @@ func IterateBillingStats(cid interop.Hash256) iterator.Iterator {
 // [NodeReportSummary] structures.
 func IterateAllReportSummaries() iterator.Iterator {
 	return storage.LocalFind([]byte{reportsSummary}, storage.RemovePrefix|storage.DeserializeValues)
+}
+
+// IterateContainerQuotas returns an iterator over all container quotas stored
+// in this contract. Items are key-value pairs of container ID and [Quota].
+//
+// Deprecated: use statistics contract instead.
+func IterateContainerQuotas() iterator.Iterator {
+	return storage.LocalFind([]byte{containerQuotaKeyPrefix}, storage.RemovePrefix|storage.DeserializeValues)
+}
+
+// IterateUserQuotas returns an iterator over raw entries under the user quota
+// storage prefix in this contract. Callers must filter keys by
+// [common.NeoFSUserAccountLength] before deserializing values as [Quota].
+//
+// Deprecated: use statistics contract instead.
+func IterateUserQuotas() iterator.Iterator {
+	return storage.LocalFind([]byte{userQuotaKeyPrefix}, storage.RemovePrefix)
 }
 
 // SetSoftContainerQuota sets soft size quota that limits all space used for

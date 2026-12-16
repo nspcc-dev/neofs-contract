@@ -236,6 +236,11 @@ func (c *ContractReader) GetTakenSpaceByUser(user []byte) (*big.Int, error) {
 	return unwrap.BigInt(c.invoker.Call(c.hash, "getTakenSpaceByUser", user))
 }
 
+// HasNode invokes `hasNode` method of contract.
+func (c *ContractReader) HasNode(cID util.Uint256, key *keys.PublicKey) (bool, error) {
+	return unwrap.Bool(c.invoker.Call(c.hash, "hasNode", cID, key))
+}
+
 // IterateAllReportSummaries invokes `iterateAllReportSummaries` method of contract.
 func (c *ContractReader) IterateAllReportSummaries() (uuid.UUID, result.Iterator, error) {
 	return unwrap.SessionIterator(c.invoker.Call(c.hash, "iterateAllReportSummaries"))
@@ -264,6 +269,20 @@ func (c *ContractReader) IterateBillingStatsExpanded(cid util.Uint256, _numOfIte
 	return unwrap.Array(c.invoker.CallAndExpandIterator(c.hash, "iterateBillingStats", _numOfIteratorItems, cid))
 }
 
+// IterateContainerQuotas invokes `iterateContainerQuotas` method of contract.
+func (c *ContractReader) IterateContainerQuotas() (uuid.UUID, result.Iterator, error) {
+	return unwrap.SessionIterator(c.invoker.Call(c.hash, "iterateContainerQuotas"))
+}
+
+// IterateContainerQuotasExpanded is similar to IterateContainerQuotas (uses the same contract
+// method), but can be useful if the server used doesn't support sessions and
+// doesn't expand iterators. It creates a script that will get the specified
+// number of result items from the iterator right in the VM and return them to
+// you. It's only limited by VM stack and GAS available for RPC invocations.
+func (c *ContractReader) IterateContainerQuotasExpanded(_numOfIteratorItems int) ([]stackitem.Item, error) {
+	return unwrap.Array(c.invoker.CallAndExpandIterator(c.hash, "iterateContainerQuotas", _numOfIteratorItems))
+}
+
 // IterateReports invokes `iterateReports` method of contract.
 func (c *ContractReader) IterateReports(cid util.Uint256) (uuid.UUID, result.Iterator, error) {
 	return unwrap.SessionIterator(c.invoker.Call(c.hash, "iterateReports", cid))
@@ -276,6 +295,20 @@ func (c *ContractReader) IterateReports(cid util.Uint256) (uuid.UUID, result.Ite
 // you. It's only limited by VM stack and GAS available for RPC invocations.
 func (c *ContractReader) IterateReportsExpanded(cid util.Uint256, _numOfIteratorItems int) ([]stackitem.Item, error) {
 	return unwrap.Array(c.invoker.CallAndExpandIterator(c.hash, "iterateReports", _numOfIteratorItems, cid))
+}
+
+// IterateUserQuotas invokes `iterateUserQuotas` method of contract.
+func (c *ContractReader) IterateUserQuotas() (uuid.UUID, result.Iterator, error) {
+	return unwrap.SessionIterator(c.invoker.Call(c.hash, "iterateUserQuotas"))
+}
+
+// IterateUserQuotasExpanded is similar to IterateUserQuotas (uses the same contract
+// method), but can be useful if the server used doesn't support sessions and
+// doesn't expand iterators. It creates a script that will get the specified
+// number of result items from the iterator right in the VM and return them to
+// you. It's only limited by VM stack and GAS available for RPC invocations.
+func (c *ContractReader) IterateUserQuotasExpanded(_numOfIteratorItems int) ([]stackitem.Item, error) {
+	return unwrap.Array(c.invoker.CallAndExpandIterator(c.hash, "iterateUserQuotas", _numOfIteratorItems))
 }
 
 // Nodes invokes `nodes` method of contract.
