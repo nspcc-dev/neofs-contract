@@ -110,6 +110,11 @@ type ReputationContractPrm struct {
 	Common CommonDeployPrm
 }
 
+// StatisticsContractPrm groups deployment parameters of the NeoFS Statistics contract.
+type StatisticsContractPrm struct {
+	Common CommonDeployPrm
+}
+
 // Prm groups all parameters of the FS chain deployment procedure.
 type Prm struct {
 	// Writes progress into the log.
@@ -134,6 +139,7 @@ type Prm struct {
 	NetmapContract     NetmapContractPrm
 	ProxyContract      ProxyContractPrm
 	ReputationContract ReputationContractPrm
+	StatisticsContract StatisticsContractPrm
 }
 
 // Deploy initializes Neo network represented by given Prm.Blockchain as FS
@@ -152,6 +158,7 @@ type Prm struct {
 //  5. deployment/update of the NeoFS system contracts
 //  6. distribution of all available NEO between the Alphabet contracts
 //  7. Access Box contract deployment/update
+//  8. Statistics contract deployment/update and data migration from Container
 //
 // See project documentation for details.
 func Deploy(ctx context.Context, prm Prm) error {
@@ -604,6 +611,43 @@ func Deploy(ctx context.Context, prm Prm) error {
 	}
 
 	prm.Logger.Info("Access Box contract successfully synchronized", zap.Stringer("address", accessBoxContractAddress))
+
+	// 8. Statistics
+	//
+	// Statistics resolves the Netmap and Container contract addresses from NNS.
+	// Both records have been synchronized in the previous steps.
+	syncPrm.tryDeploy = localAccLeads
+	syncPrm.localNEF = prm.StatisticsContract.Common.NEF
+	syncPrm.localManifest = prm.StatisticsContract.Common.Manifest
+	syncPrm.domainName = domainStatistics
+	syncPrm.buildExtraDeployArgs = noExtraDeployArgs
+
+	prm.Logger.Info("synchronizing Statistics contract with the chain...")
+
+	statisticsContractAddress, err := syncNeoFSContract(ctx, syncPrm)
+	if err != nil {
+		return fmt.Errorf("sync Statistics contract with the chain: %w", err)
+	}
+
+	prm.Logger.Info("Statistics contract successfully synchronized", zap.Stringer("address", statisticsContractAddress))
+
+	prm.Logger.Info("migrating statistics data from Container contract if needed...")
+
+	err = migrateStatisticsContract(ctx, migrateStatisticsPrm{
+		logger:             prm.Logger,
+		blockchain:         prm.Blockchain,
+		monitor:            monitor,
+		localAcc:           prm.LocalAccount,
+		committee:          committee,
+		proxyContract:      proxyContractAddress,
+		statisticsContract: statisticsContractAddress,
+		tryMigrate:         localAccLeads,
+	})
+	if err != nil {
+		return fmt.Errorf("migrate Statistics contract: %w", err)
+	}
+
+	prm.Logger.Info("Statistics contract migration check completed")
 
 	return nil
 }

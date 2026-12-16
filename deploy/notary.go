@@ -945,6 +945,42 @@ func newProxyCommitteeNotaryActor(b Blockchain, localAcc *wallet.Account, commit
 	}, extraSigners...)
 }
 
+func newAlphabetMultiSigAccount(localAcc *wallet.Account, committee keys.PublicKeys) (*wallet.Account, error) {
+	acc := wallet.NewAccountFromPrivateKey(localAcc.PrivateKey())
+	if err := acc.ConvertMultisig(smartcontract.GetDefaultHonestNodeCount(len(committee)), committee); err != nil {
+		return nil, fmt.Errorf("compose alphabet multi-signature account: %w", err)
+	}
+	return acc, nil
+}
+
+// newProxyAlphabetNotaryActor builds a Notary actor paid by proxyContract and
+// witnessed by the Alphabet (2/3N+1) multisignature with CalledByEntry scope.
+func newProxyAlphabetNotaryActor(b Blockchain, localAcc *wallet.Account, committee keys.PublicKeys, proxyContract util.Uint160) (*notary.Actor, error) {
+	alphabetMultiSigAcc, err := newAlphabetMultiSigAccount(localAcc, committee)
+	if err != nil {
+		return nil, err
+	}
+
+	signers := []actor.SignerAccount{
+		{
+			Account: notary.FakeContractAccount(proxyContract),
+			Signer: transaction.Signer{
+				Account: proxyContract,
+				Scopes:  transaction.None,
+			},
+		},
+		{
+			Account: alphabetMultiSigAcc,
+			Signer: transaction.Signer{
+				Account: alphabetMultiSigAcc.ScriptHash(),
+				Scopes:  transaction.CalledByEntry,
+			},
+		},
+	}
+
+	return notary.NewActor(b, signers, localAcc)
+}
+
 // returns notary.Actor builds and sends Notary service requests witnessed by
 // the specified committee members to the provided Blockchain. Local account
 // should be one of the committee members. Specified account pays for
@@ -1093,8 +1129,9 @@ type listenCommitteeNotaryRequestsPrm struct {
 
 // listenCommitteeNotaryRequests starts background process listening to incoming
 // Notary service requests. The process filters transactions witnessed by the
-// committee and signs them on behalf of the local account (representing
-// committee member). Routine handles only requests sent by the remote accounts.
+// committee, validators, or Alphabet (2/3N+1) multisig and signs them on behalf
+// of the local account (representing committee member). Routine handles only
+// requests sent by the remote accounts.
 // The process is stopped by context or internal Blockchain signal.
 func listenCommitteeNotaryRequests(ctx context.Context, prm listenCommitteeNotaryRequestsPrm) error {
 	committeeMultiSigM := smartcontract.GetMajorityHonestNodeCount(len(prm.committee))
@@ -1103,6 +1140,11 @@ func listenCommitteeNotaryRequests(ctx context.Context, prm listenCommitteeNotar
 	err := committeeMultiSigAcc.ConvertMultisig(committeeMultiSigM, prm.committee)
 	if err != nil {
 		return fmt.Errorf("compose committee multi-signature account: %w", err)
+	}
+
+	alphabetMultiSigAcc, err := newAlphabetMultiSigAccount(prm.localAcc, prm.committee)
+	if err != nil {
+		return err
 	}
 
 	ver, err := prm.blockchain.GetVersion()
@@ -1114,6 +1156,7 @@ func listenCommitteeNotaryRequests(ctx context.Context, prm listenCommitteeNotar
 	localAccID := prm.localAcc.ScriptHash()
 	validatorMultiSigAccID := prm.validatorMultiSigAcc.ScriptHash()
 	committeeMultiSigAccID := committeeMultiSigAcc.ScriptHash()
+	alphabetMultiSigAccID := alphabetMultiSigAcc.ScriptHash()
 	// cache processed operations: when main transaction from received notary
 	// request is signed and sent by the local account, we receive the request from
 	// the channel again
@@ -1175,6 +1218,7 @@ func listenCommitteeNotaryRequests(ctx context.Context, prm listenCommitteeNotar
 				localAccSignerIndex := -1
 				committeeMultiSigSignerIndex := -1
 				validatorMultiSigSignerIndex := -1
+				alphabetMultiSigSignerIndex := -1
 				notaryContractSignerIndex := -1
 
 				for i := range mainTx.Signers {
@@ -1208,6 +1252,13 @@ func listenCommitteeNotaryRequests(ctx context.Context, prm listenCommitteeNotar
 						// we cannot differ missing signature from the incorrect one in this case
 
 						validatorMultiSigSignerIndex = i
+					case alphabetMultiSigAccID:
+						if bytes.Contains(mainTx.Scripts[i].InvocationScript, alphabetMultiSigAcc.SignHashable(netMagic, mainTx)) {
+							l.Info("main transaction from the received notary request already has local account's alphabet signature, skip")
+							continue upperLoop
+						}
+
+						alphabetMultiSigSignerIndex = i
 					}
 				}
 
@@ -1216,7 +1267,7 @@ func listenCommitteeNotaryRequests(ctx context.Context, prm listenCommitteeNotar
 					continue
 				}
 
-				if localAccSignerIndex < 0 && committeeMultiSigSignerIndex < 0 && validatorMultiSigSignerIndex < 0 {
+				if localAccSignerIndex < 0 && committeeMultiSigSignerIndex < 0 && validatorMultiSigSignerIndex < 0 && alphabetMultiSigSignerIndex < 0 {
 					l.Info("local account is not a signer of main transaction of the received notary request, skip")
 					continue
 				}
@@ -1236,6 +1287,8 @@ func listenCommitteeNotaryRequests(ctx context.Context, prm listenCommitteeNotar
 						acc = committeeMultiSigAcc
 					case validatorMultiSigSignerIndex:
 						acc = prm.validatorMultiSigAcc
+					case alphabetMultiSigSignerIndex:
+						acc = alphabetMultiSigAcc
 					default:
 						if len(mainTx.Scripts[i].VerificationScript) > 0 {
 							if bSenderKey, ok := scparser.ParseSignatureContract(mainTx.Scripts[i].VerificationScript); ok {

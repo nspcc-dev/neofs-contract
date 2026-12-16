@@ -3,6 +3,7 @@ package migration
 import (
 	"encoding/binary"
 	"encoding/json"
+	"math/big"
 	"math/rand/v2"
 	"path/filepath"
 	"testing"
@@ -89,12 +90,17 @@ func NewContract(tb testing.TB, d *dump.Reader, name string, opts ContractOption
 	require.NoError(tb, err)
 
 	mNameToID := make(map[string]int32)
+	var maxID int32
 
 	err = d.IterateContractStates(func(_name string, _state state.Contract) {
 		_state.UpdateCounter = 0 // contract could be dumped as already updated
 
 		err = native.PutContractState(_dao, -1, &_state)
 		require.NoError(tb, err)
+
+		if _state.ID > maxID {
+			maxID = _state.ID
+		}
 
 		if !found {
 			found = _name == name
@@ -142,6 +148,16 @@ func NewContract(tb testing.TB, d *dump.Reader, name string, opts ContractOption
 		blockChain, _ = chain.NewSingleWithCustomConfigAndStore(tb, useDefaultConfig, nopCloseStore{lowLevelStore}, run)
 		go blockChain.Run()
 		blockChain.Close()
+	}
+
+	if maxID > 0 {
+		// ContractManagement key 0x0f holds nextAvailableID; genesis resets it to 1,
+		// so advance it past dumped contract IDs before deploying new contracts.
+		const keyNextAvailableID byte = 15
+		mgmtDAO := dao.NewSimple(lowLevelStore, false)
+		mgmtDAO.PutBigInt(-1, []byte{keyNextAvailableID}, big.NewInt(int64(maxID+1)))
+		_, err = mgmtDAO.PersistSync()
+		require.NoError(tb, err)
 	}
 
 	blockChain, alphabetSigner := chain.NewSingleWithCustomConfigAndStore(tb, useDefaultConfig, lowLevelStore, true)
@@ -279,4 +295,13 @@ func (x *Contract) SetInnerRing(tb testing.TB, _keys keys.PublicKeys) {
 // list can be set via SetInnerRing.
 func (x *Contract) InnerRing(tb testing.TB) keys.PublicKeys {
 	return tests.InnerRing(tb, x.exec)
+}
+
+// DeployContract compiles and deploys a contract from sourceDir onto the
+// dump-loaded chain, returning its committee invoker and deploy tx GAS consumed.
+func (x *Contract) DeployContract(tb testing.TB, sourceDir string) (*neotest.ContractInvoker, int64) {
+	ctr := neotest.CompileFile(tb, x.exec.CommitteeHash, sourceDir, filepath.Join(sourceDir, "config.yml"))
+	txHash := x.exec.DeployContract(tb, ctr, nil)
+	res := x.exec.GetTxExecResult(tb, txHash)
+	return x.exec.NewInvoker(ctr.Hash, x.exec.Committee), res.GasConsumed
 }
