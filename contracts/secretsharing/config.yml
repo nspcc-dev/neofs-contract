@@ -1,0 +1,16 @@
+name: "NeoFS Secret Sharing"
+supportedstandards: ["NEP-22"]
+safemethods: ["getDKG", "getDKGPacket", "getActiveCommittee", "getCommitteeMember", "getThreshold", "getShareRequest", "getShares", "hasShare", "version"]
+events:
+  - name: DKGPhaseChanged
+    parameters:
+      - name: id
+        type: Hash256
+      - name: phase
+        type: Integer
+  - name: ShareRequested
+    parameters:
+      - name: requestID
+        type: Hash256
+permissions:
+  - methods: ["ownerOf", "properties", "hasNeoRecord", "update"]

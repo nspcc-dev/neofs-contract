@@ -879,7 +879,8 @@ func getRecordsKeyByType(tokenId []byte, name string, typ recordtype.Type) []byt
 // getIdRecordKey returns the key used to store domain records.
 func getIdRecordKey(tokenId []byte, name string, typ recordtype.Type, id byte) []byte {
 	recordKey := getRecordsKey(tokenId, name)
-	return append(recordKey, byte(typ), id)
+	recordKey = append(recordKey, byte(typ))
+	return append(recordKey, id)
 }
 
 // isValid returns true if the provided address is a valid Uint160.

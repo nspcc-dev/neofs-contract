@@ -7,6 +7,7 @@ const (
 	// a network named alphabet0, alphabet1, alphabet2, etc.
 	NameAlphabetPrefix = "alphabet"
 	NameAccessBox      = "accessbox"
+	NameSecretSharing  = "secretsharing"
 	NameBalance        = "balance"
 	NameContainer      = "container"
 	NameNetmap         = "netmap"
