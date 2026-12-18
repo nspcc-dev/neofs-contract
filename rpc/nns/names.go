@@ -12,4 +12,5 @@ const (
 	NameNetmap         = "netmap"
 	NameProxy          = "proxy"
 	NameReputation     = "reputation"
+	NameStatistics     = "statistics"
 )

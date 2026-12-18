@@ -1,14 +1,17 @@
 name: "NeoFS Container"
 supportedstandards: ["NEP-11", "NEP-22"]
-safemethods: ["alias", "count", "containersOf", "owner", "nodes", "replicasNumbers", "verifyPlacementSignatures",
+safemethods: ["alias", "count", "containersOf", "owner", "nodes", "hasNode", "replicasNumbers", "verifyPlacementSignatures",
               "version", "getEACLData", "getNodeReportSummary", "getReportByNode",
-              "iterateReports", "iterateAllReportSummaries", "containerQuota", "userQuota", "getTakenSpaceByUser",
+              "iterateReports", "iterateAllReportSummaries", "iterateContainerQuotas", "iterateUserQuotas",
+              "containerQuota", "userQuota", "getTakenSpaceByUser",
               "getBillingStatByNode", "iterateBillingStats", "getInfo", "getRevisionedInfo",
               "symbol", "decimals", "totalSupply", "balanceOf", "tokensOf", "ownerOf", "tokens", "properties",
               "getReportByAccount"]
 permissions:
   - methods: ["update", "addKey", "transferX", "register", "registerTLD", "addRecord", "deleteRecords",
-              "unsubscribeFromNewEpoch", "onNEP11Payment"]
+              "unsubscribeFromNewEpoch", "onNEP11Payment", "removeContainer", "removeContainerNodeReports",
+              "transferContainer", "putContainerReport", "setSoftContainerQuota", "setHardContainerQuota",
+              "setSoftUserQuota", "setHardUserQuota"]
 events:
   - name: AttributeChanged
     parameters:

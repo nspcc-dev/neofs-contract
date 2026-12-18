@@ -829,6 +829,16 @@ func TestQuotas(t *testing.T) {
 				stackitem.Make(hardLimit),
 			})
 			c.Invoke(t, exp, "containerQuota", cnr.id[:])
+
+			stack, err := c.TestInvoke(t, "iterateContainerQuotas")
+			require.NoError(t, err)
+			items := iteratorToArray(stack.Pop().Value().(*storage.Iterator))
+			require.Len(t, items, 1)
+			kv := items[0].Value().([]stackitem.Item)
+			gotCID, err := kv[0].TryBytes()
+			require.NoError(t, err)
+			require.Equal(t, cnr.id[:], gotCID)
+			require.Equal(t, exp, kv[1])
 		})
 		t.Run("user quota", func(t *testing.T) {
 			txH := c.WithSigners(ownerAcc).Invoke(t, stackitem.Null{}, "setSoftUserQuota", owner[:], softLimit)
@@ -848,6 +858,19 @@ func TestQuotas(t *testing.T) {
 				stackitem.Make(hardLimit),
 			})
 			c.Invoke(t, exp, "userQuota", owner[:])
+
+			stack, err := c.TestInvoke(t, "iterateUserQuotas")
+			require.NoError(t, err)
+			var found bool
+			for _, item := range iteratorToArray(stack.Pop().Value().(*storage.Iterator)) {
+				kv := item.Value().([]stackitem.Item)
+				k, err := kv[0].TryBytes()
+				require.NoError(t, err)
+				if bytes.Equal(k, owner[:]) {
+					found = true
+				}
+			}
+			require.True(t, found)
 		})
 	})
 }
@@ -981,6 +1004,10 @@ func TestContainerList(t *testing.T) {
 			require.ElementsMatch(t, vectors[i], fromContract)
 		}
 
+		unknownNode := c.NewAccount(t).(neotest.SingleSigner).Account().PublicKey().Bytes()
+		c.Invoke(t, true, "hasNode", cID, containerList[0])
+		c.Invoke(t, false, "hasNode", cID, unknownNode)
+
 		// change container
 		for i := nodesNumber / 2; i < nodesNumber; i++ {
 			s := c.NewAccount(t).(neotest.SingleSigner)
@@ -1036,6 +1063,7 @@ func TestContainerList(t *testing.T) {
 		c.InvokeFail(t, fmt.Sprintf("%s: length: %d", containerconst.ErrorInvalidContainerID, len(badCID)), "addNextEpochNodes", badCID, 0, nil)
 		c.InvokeFail(t, fmt.Sprintf("%s: length: %d", containerconst.ErrorInvalidContainerID, len(badCID)), "commitContainerListUpdate", badCID, 0)
 		c.InvokeFail(t, fmt.Sprintf("%s: length: %d", containerconst.ErrorInvalidContainerID, len(badCID)), "nodes", badCID, 0)
+		c.InvokeFail(t, fmt.Sprintf("%s: length: %d", containerconst.ErrorInvalidContainerID, len(badCID)), "hasNode", badCID, make([]byte, 33))
 	})
 
 	t.Run("invalid public key", func(t *testing.T) {
@@ -1045,6 +1073,7 @@ func TestContainerList(t *testing.T) {
 		badPublicKey := []byte{1, 2, 3, 4, 5}
 
 		c.InvokeFail(t, fmt.Sprintf("%s: length: %d", containerconst.ErrorInvalidPublicKey, len(badPublicKey)), "addNextEpochNodes", cID, 0, []any{badPublicKey})
+		c.InvokeFail(t, fmt.Sprintf("%s: length: %d", containerconst.ErrorInvalidPublicKey, len(badPublicKey)), "hasNode", cID, badPublicKey)
 	})
 
 	t.Run("not alphabet", func(t *testing.T) {
@@ -2116,6 +2145,28 @@ func TestContainerTransfer(t *testing.T) {
 	cmtInv.Invoke(t, stackitem.Null{}, "remove", id[:], anyValidInvocScript, anyValidVerifScript, anyValidSessionToken)
 
 	usr2Inv.InvokeFail(t, containerconst.ErrorDeleted, "transfer", usr1Acc, id[:], nil)
+
+	t.Run("user taken space", func(t *testing.T) {
+		node := newStorageNode(t, cmtInv)
+		cnr2 := newTestContainer(usr1)
+		balanceMint(t, balInv, usr1Acc, containerFee, []byte{})
+		cmtInv.Invoke(t, cnr2.id[:], "createV2", cnr2.structure, cnr2.invocationScript, cnr2.verificationScript, cnr2.sessionToken)
+		cmtInv.Invoke(t, stackitem.Null{}, "addNextEpochNodes", cnr2.id[:], 0, []any{node.pub})
+		cmtInv.Invoke(t, stackitem.Null{}, "commitContainerListUpdate", cnr2.id[:], []uint8{1})
+
+		const reportedSize = 1234
+		cmtInv.WithSigners(node.signer).Invoke(t, stackitem.Null{}, "putReport", cnr2.id[:], reportedSize, 5, node.pub)
+
+		usr1NeoFS := user.NewFromScriptHash(usr1Acc)
+		usr2NeoFS := user.NewFromScriptHash(usr2Acc)
+		cmtInv.Invoke(t, stackitem.Make(reportedSize), "getTakenSpaceByUser", usr1NeoFS[:])
+		cmtInv.Invoke(t, stackitem.Make(0), "getTakenSpaceByUser", usr2NeoFS[:])
+
+		cmtInv.NewInvoker(cmtInv.Hash, usr1, usr2).Invoke(t, true, "transfer", usr2Acc, cnr2.id[:], nil)
+
+		cmtInv.Invoke(t, stackitem.Make(0), "getTakenSpaceByUser", usr1NeoFS[:])
+		cmtInv.Invoke(t, stackitem.Make(reportedSize), "getTakenSpaceByUser", usr2NeoFS[:])
+	})
 }
 
 func TestContainerOwnerOf(t *testing.T) {

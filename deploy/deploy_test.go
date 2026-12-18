@@ -25,6 +25,7 @@ import (
 	"github.com/nspcc-dev/neo-go/pkg/network"
 	"github.com/nspcc-dev/neo-go/pkg/rpcclient"
 	"github.com/nspcc-dev/neo-go/pkg/rpcclient/invoker"
+	"github.com/nspcc-dev/neo-go/pkg/rpcclient/unwrap"
 	"github.com/nspcc-dev/neo-go/pkg/services/notary"
 	"github.com/nspcc-dev/neo-go/pkg/services/rpcsrv"
 	"github.com/nspcc-dev/neo-go/pkg/wallet"
@@ -240,6 +241,16 @@ func TestContractAutodeploy(t *testing.T) {
 	accessBoxState, err := rpcClient.GetContractStateByHash(accessBoxHash)
 	require.NoError(t, err)
 	require.Equal(t, deployPrm.AccessBoxContract.Common.Manifest.Name, accessBoxState.Manifest.Name)
+
+	statisticsHash, err := nnsReader.ResolveFSContract(contractnns.NameStatistics)
+	require.NoError(t, err)
+	statisticsState, err := rpcClient.GetContractStateByHash(statisticsHash)
+	require.NoError(t, err)
+	require.Equal(t, deployPrm.StatisticsContract.Common.Manifest.Name, statisticsState.Manifest.Name)
+
+	migState, err := unwrap.BigInt(invoker.New(rpcClient, nil).Call(statisticsHash, methodStatisticsMigrationState))
+	require.NoError(t, err)
+	require.EqualValues(t, statisticsMigrationDone, migState.Int64())
 }
 
 // Copy-pasted from IR.
@@ -258,6 +269,7 @@ func readEmbeddedContracts(deployPrm *Prm) error {
 		"NeoFS Netmap":       &deployPrm.NetmapContract.Common,
 		"NeoFS Notary Proxy": &deployPrm.ProxyContract.Common,
 		"NeoFS Reputation":   &deployPrm.ReputationContract.Common,
+		"NeoFS Statistics":   &deployPrm.StatisticsContract.Common,
 	}
 
 	for i := range cs {

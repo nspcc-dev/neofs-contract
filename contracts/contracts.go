@@ -27,6 +27,7 @@ const (
 	netmapDir     = "netmap"
 	proxyDir      = "proxy"
 	reputationDir = "reputation"
+	statisticsDir = "statistics"
 
 	nefName      = "contract.nef"
 	manifestName = "manifest.json"
@@ -54,6 +55,7 @@ var (
 		containerDir,
 		alphabetDir,
 		accessBoxDir,
+		statisticsDir,
 	}
 	mainContracts = []string{
 		neofsDir,

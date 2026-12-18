@@ -1,0 +1,25 @@
+name: "NeoFS Statistics"
+supportedstandards: ["NEP-22"]
+safemethods: ["migrationState", "getTakenSpaceByUser", "getContainerNodeReportSummary",
+              "getContainerReportByNode", "getContainerReportByAccount", "iterateContainerReports",
+              "getContainerBillingStatByNode", "iterateContainerBillingStats",
+              "iterateAllContainerReportSummaries", "containerQuota", "userQuota", "version"]
+permissions:
+  - methods: ["update"]
+events:
+  - name: ContainerQuotaSet
+    parameters:
+      - name: ContainerID
+        type: Hash256
+      - name: LimitValue
+        type: Integer
+      - name: Hard
+        type: Boolean
+  - name: UserQuotaSet
+    parameters:
+      - name: UserID
+        type: ByteArray # 25 byte N3 address
+      - name: LimitValue
+        type: Integer
+      - name: Hard
+        type: Boolean
