@@ -87,3 +87,11 @@ func TestNeoFS_AlphabetList(t *testing.T) {
 
 	e.Invoke(t, stackitem.NewArray(arr), "alphabetList")
 }
+
+func TestNeoFS_WithdrawNonPositiveAmount(t *testing.T) {
+	e, user, _ := newNeoFSInvoker(t, 1)
+
+	for _, amount := range []int64{0, -1} {
+		e.InvokeFail(t, "non positive amount number", "withdraw", user.ScriptHash(), amount)
+	}
+}
