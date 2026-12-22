@@ -38,6 +38,7 @@ const (
 	domainNetmap      = "netmap"
 	domainProxy       = "proxy"
 	domainReputation  = "reputation"
+	domainStatistics  = "statistics"
 )
 
 func calculateAlphabetContractAddressDomain(index int) string {

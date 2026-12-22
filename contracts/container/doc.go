@@ -95,6 +95,8 @@ Key-value storage format:
    NNS root domain zone for containers
  - '0x00<cid>' -> std.Serialize(InfoVersioned)
    container descriptors
+ - '0x01' -> interop.Hash160
+   Statistics contract reference (cached lazily after migration completes)
  - 'd<cid>' -> ""
    deleted container IDs with no values for replay protection
  - 'o<owner><cid>' -> <cid>

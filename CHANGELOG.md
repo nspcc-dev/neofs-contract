@@ -4,14 +4,17 @@ Changelog for NeoFS Contract
 ## [Unreleased]
 
 ### Added
+- Statistics FS-chain contract (`statistics.neofs`) for container usage reports, billing statistics, and space quotas (#629)
 
 ### Changed
+- Container statistics and quota methods are deprecated and proxy to the Statistics contract after migration; Balance queries Statistics for container payments (#629)
 
 ### Updated
 
 ### Removed
 
 ### Fixed
+- Incorrect container size decoding when updating user taken space on NEP-11 container transfer (#629)
 - Stale NNS records retained when an expired domain was re-registered (#654)
 - `neofs.Withdraw` accepting zero amount (#657)
 - `neofs.SetConfig` allowing non-Alphabet accounts to invoke it in notary-disabled mode (#656)

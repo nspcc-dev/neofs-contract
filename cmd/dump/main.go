@@ -95,12 +95,13 @@ func overtakeContracts(from *remoteBlockchain, to *dump.Creator) error {
 		"netmap",
 		"reputation",
 		"proxy",
+		"statistics",
 	} {
 		log.Printf("Processing contract '%s'...\n", name)
 
 		ctr, err := from.getNeoFSContractByName(name, nnsReader)
 		if err != nil {
-			if name == "accessbox" &&
+			if (name == "accessbox" || name == "statistics") &&
 				(errors.Is(err, nns.ErrDomainNotFound) || errors.Is(err, nns.ErrRecordNotFound)) {
 				log.Printf("Skipping contract '%s': it is not registered in NNS\n", name)
 				continue

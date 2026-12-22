@@ -34,6 +34,7 @@ FS chain contracts:
 - nns
 - proxy
 - reputation
+- statistics
 
 # Getting started 
 
