@@ -80,6 +80,50 @@ func parseStatisticsBillingStats(t *testing.T, stack *vm.Stack) []statisticsrpc.
 	return res
 }
 
+// invokeCalledByEntry invokes the method with signers limited to the
+// CalledByEntry witness scope, so their witness is not passed to other contracts.
+func invokeCalledByEntry(t *testing.T, c *neotest.ContractInvoker, method string, args ...any) {
+	tx := c.NewUnsignedTx(t, c.Hash, method, args...)
+	for _, s := range c.Signers {
+		tx.Signers = append(tx.Signers, transaction.Signer{Account: s.ScriptHash(), Scopes: transaction.CalledByEntry})
+	}
+	neotest.AddNetworkFee(t, c.Chain, tx, c.Signers...)
+	c.AddSystemFee(tx, -1)
+	for _, s := range c.Signers {
+		require.NoError(t, s.SignTx(c.Chain.GetConfig().Magic, tx))
+	}
+
+	c.AddNewBlock(t, tx)
+	c.CheckHalt(t, tx.Hash())
+}
+
+func TestStatisticsCleanupFromContainer(t *testing.T) {
+	stI, cntI, balI, _ := newStatisticsInvoker(t)
+
+	node := newStorageNode(t, cntI)
+	owner := cntI.NewAccount(t)
+	ownerSH := owner.ScriptHash()
+	ownerAddr := user.NewFromScriptHash(ownerSH)
+	cnr := newTestContainer(owner)
+	balanceMint(t, balI, ownerSH, containerFee, []byte{})
+	cntI.Invoke(t, cnr.id[:], "createV2", cnr.structure, cnr.invocationScript, cnr.verificationScript, cnr.sessionToken)
+	cntI.Invoke(t, stackitem.Null{}, "addNextEpochNodes", cnr.id[:], 0, []any{node.pub})
+	cntI.Invoke(t, stackitem.Null{}, "commitContainerListUpdate", cnr.id[:], []uint8{1})
+
+	stI.WithSigners(node.signer).Invoke(t, stackitem.Null{}, "putContainerReport", cnr.id[:], 100, 1, node.pub)
+	stI.Invoke(t, 100, "getTakenSpaceByUser", ownerAddr[:])
+
+	t.Run("node leaves container", func(t *testing.T) {
+		invokeCalledByEntry(t, cntI, "commitContainerListUpdate", cnr.id[:], []uint8{})
+		stI.Invoke(t, 0, "getTakenSpaceByUser", ownerAddr[:])
+	})
+
+	t.Run("container removal", func(t *testing.T) {
+		invokeCalledByEntry(t, cntI, "remove", cnr.id[:], nil, nil, nil)
+		stI.InvokeFail(t, containerconst.ErrorDeleted, "containerQuota", cnr.id[:])
+	})
+}
+
 func TestStatisticsReports(t *testing.T) {
 	stI, cntI, balI, nmI := newStatisticsInvoker(t)
 	stI.Invoke(t, 2, "migrationState")
@@ -400,37 +444,29 @@ func TestStatisticsTransfer(t *testing.T) {
 }
 
 func TestStatisticsDeprecatedContainerProxy(t *testing.T) {
-	stI, cntI, balI, _ := newStatisticsInvoker(t)
+	var (
+		stI, cntI, balI, _ = newStatisticsInvoker(t)
 
-	owner := cntI.NewAccount(t)
-	ownerAddr := user.NewFromScriptHash(owner.ScriptHash())
-	node := newStorageNode(t, cntI)
+		owner     = cntI.NewAccount(t)
+		ownerAddr = user.NewFromScriptHash(owner.ScriptHash())
+		node      = newStorageNode(t, cntI)
+		cnr       = newTestContainer(owner)
 
-	cnr := newTestContainer(owner)
+		nodeCntInvoker  = cntI.WithSigners(node.signer)
+		ownerCntInvoker = cntI.WithSigners(owner)
+	)
+
 	balanceMint(t, balI, owner.ScriptHash(), containerFee, []byte{})
 	cntI.Invoke(t, cnr.id[:], "createV2", cnr.structure, cnr.invocationScript, cnr.verificationScript, cnr.sessionToken)
 	cntI.Invoke(t, stackitem.Null{}, "addNextEpochNodes", cnr.id[:], 0, []any{node.pub})
 	cntI.Invoke(t, stackitem.Null{}, "commitContainerListUpdate", cnr.id[:], []uint8{1})
 
-	invokeCalledByEntry := func(signer neotest.Signer, method string, args ...any) {
-		tx := cntI.PrepareInvokeNoSign(t, method, args...)
-		tx.Signers = []transaction.Signer{{
-			Account: signer.ScriptHash(),
-			Scopes:  transaction.CalledByEntry,
-		}}
-		neotest.AddNetworkFee(t, cntI.Chain, tx, signer)
-		cntI.AddSystemFee(tx, -1)
-		require.NoError(t, signer.SignTx(cntI.Chain.GetConfig().Magic, tx))
-		cntI.AddNewBlock(t, tx)
-		cntI.CheckHalt(t, tx.Hash())
-	}
-
 	// Deprecated container write methods work with CalledByEntry witness scope and persist in statistics.
-	invokeCalledByEntry(node.signer, "putReport", cnr.id[:], int64(2048), int64(16), node.pub)
-	invokeCalledByEntry(owner, "setSoftContainerQuota", cnr.id[:], int64(5000))
-	invokeCalledByEntry(owner, "setHardContainerQuota", cnr.id[:], int64(10000))
-	invokeCalledByEntry(owner, "setSoftUserQuota", ownerAddr[:], int64(20000))
-	invokeCalledByEntry(owner, "setHardUserQuota", ownerAddr[:], int64(40000))
+	invokeCalledByEntry(t, nodeCntInvoker, "putReport", cnr.id[:], int64(2048), int64(16), node.pub)
+	invokeCalledByEntry(t, ownerCntInvoker, "setSoftContainerQuota", cnr.id[:], int64(5000))
+	invokeCalledByEntry(t, ownerCntInvoker, "setHardContainerQuota", cnr.id[:], int64(10000))
+	invokeCalledByEntry(t, ownerCntInvoker, "setSoftUserQuota", ownerAddr[:], int64(20000))
+	invokeCalledByEntry(t, ownerCntInvoker, "setHardUserQuota", ownerAddr[:], int64(40000))
 
 	// Verify statistics holds the written state.
 	stI.Invoke(t, stackitem.Make(2048), "getTakenSpaceByUser", ownerAddr[:])

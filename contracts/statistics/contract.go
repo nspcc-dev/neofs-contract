@@ -606,10 +606,10 @@ func UserQuota(user []byte) Quota {
 
 // RemoveContainer deletes statistics, billing data, and quota stored for a
 // removed container and subtracts its reported size from owner's total space.
-// Call must be witnessed by Alphabet.
+// Call must be witnessed by Alphabet unless invoked by the Container contract.
 func RemoveContainer(cid interop.Hash256, owner []byte) {
 	requireMigrationDone()
-	common.CheckAlphabetWitness()
+	checkContainerOrAlphabet()
 
 	if len(cid) != interop.Hash256Len {
 		panic(cst.ErrorInvalidContainerID)
@@ -632,10 +632,10 @@ func RemoveContainer(cid interop.Hash256, owner []byte) {
 
 // RemoveContainerNodeReports deletes reports of storage nodes that left cid and
 // updates container summary and owner's total space. Call must be witnessed by
-// Alphabet.
+// Alphabet unless invoked by the Container contract.
 func RemoveContainerNodeReports(cid interop.Hash256, owner []byte, nodes []interop.Hash160) {
 	requireMigrationDone()
-	common.CheckAlphabetWitness()
+	checkContainerOrAlphabet()
 
 	if len(cid) != interop.Hash256Len {
 		panic(cst.ErrorInvalidContainerID)
@@ -698,6 +698,15 @@ func TransferContainer(cid interop.Hash256, from, to []byte) {
 // Version returns the version of the contract.
 func Version() int {
 	return common.Version
+}
+
+// checkContainerOrAlphabet relies on the Container contract to check Alphabet
+// witness before it calls, so that transaction signers don't have to extend the
+// witness scope to this contract.
+func checkContainerOrAlphabet() {
+	if !runtime.GetCallingScriptHash().Equals(getContainerContract()) {
+		common.CheckAlphabetWitness()
+	}
 }
 
 func getNetmapContract() interop.Hash160 {
